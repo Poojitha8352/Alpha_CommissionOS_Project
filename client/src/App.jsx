@@ -148,6 +148,23 @@ import {
 // ============================================================================
 // UTILITY FUNCTIONS & INDIAN CURRENCY FORMATTER
 // ============================================================================
+// ---- Manager portal (#manager) fixed login ----
+const MANAGER_EMAIL = "krish@alphaauron.com";
+const MANAGER_PASSWORD = "Krish@123";
+const MANAGER_NAME = "Krish";
+// modules the manager does not get (M2, M4, M5, M6, M8, M9, M10)
+const MANAGER_HIDDEN_MODULES = [
+  "employees",
+  "transactions",
+  "calculator",
+  "reversals",
+  "statements",
+  "approvals",
+  "payouts",
+];
+const isManagerEmail = (e) =>
+  String(e || "").trim().toLowerCase() === MANAGER_EMAIL;
+
 const formatINR = (amount) => {
   const num = Number(amount) || 0;
   const isNeg = num < 0;
@@ -509,6 +526,22 @@ const SAAS_PLANS = [
     ],
   },
 ];
+
+// manager can edit plan prices / limits / features: saved in org.planOverrides and applied over the built-in plans
+const SAAS_PLANS_BASE = JSON.parse(JSON.stringify(SAAS_PLANS));
+function applyPlanOverrides(overrides) {
+  const ov = overrides || {};
+  SAAS_PLANS.forEach((p, i) => {
+    const base = SAAS_PLANS_BASE[i];
+    const o = ov[p.id] || {};
+    p.monthlyPrice = o.monthlyPrice !== undefined ? o.monthlyPrice : base.monthlyPrice;
+    p.annualMonthlyPrice =
+      o.annualMonthlyPrice !== undefined ? o.annualMonthlyPrice : base.annualMonthlyPrice;
+    p.limits = { ...base.limits, ...(o.limits || {}) };
+    p.features =
+      Array.isArray(o.features) && o.features.length ? o.features : base.features;
+  });
+}
 
 function computePolicyCommission(
   policy,
@@ -1028,8 +1061,14 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const isAdmin = mode === "admin";
+  const isAdmin = mode === "admin" || mode === "manager";
   const meta = {
+    manager: {
+      title: "Manager Portal",
+      sub: "Sign in with your manager e-mail and password to open the manager home page.",
+      badge: "bg-amber-100 text-amber-800",
+      icon: Briefcase,
+    },
     admin: {
       title: "Admin Portal",
       sub: "Full access — manage users, data, settings and approvals.",
@@ -1060,11 +1099,17 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
       return setError("Please enter a valid email address.");
     if (form.password.length < 6)
       return setError("Password must be at least 6 characters.");
+    if (
+      mode === "manager" &&
+      (!isManagerEmail(form.email) || form.password !== MANAGER_PASSWORD)
+    )
+      return setError("Invalid manager e-mail or password.");
     setError("");
     setBusy(true);
+    const payload = form;
     const res = await (tab === "signin" || isAdmin
-      ? onSignIn(form)
-      : onRegister(form));
+      ? onSignIn(payload)
+      : onRegister(payload));
     setBusy(false);
     if (!res.ok) setError(res.error);
     return undefined;
@@ -1132,7 +1177,9 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
                   <span
                     className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${meta.badge}`}
                   >
-                    {mode === "admin"
+                    {mode === "manager"
+                      ? "Manager"
+                      : mode === "admin"
                       ? "Admin"
                       : mode === "employee"
                         ? "Employee"
@@ -1236,7 +1283,7 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
                 </button>
               </form>
 
-              {isAdmin && (
+              {mode === "admin" && (
                 <>
                   <div className="flex items-center gap-3 text-[11px] text-slate-400 font-semibold">
                     <span className="h-px flex-1 bg-slate-200" /> OR{" "}
@@ -1341,7 +1388,7 @@ const ruleTextOf = (p) => {
   return p.description || "";
 };
 
-function PolicyInsights({ policies }) {
+function PolicyInsights({ policies, hideLive = false }) {
   const [planId, setPlanId] = useState(policies[0] ? policies[0].id : "");
   const [amount, setAmount] = useState(100000);
   const [count, setCount] = useState(1);
@@ -1366,7 +1413,8 @@ function PolicyInsights({ policies }) {
     "w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold";
   return (
     <div className="space-y-6">
-      {/* LIVE CALCULATION */}
+      {/* LIVE CALCULATION (hidden for the manager) */}
+      {!hideLive && (
       <div className="relative overflow-hidden rounded-3xl border border-red-900/40 bg-gradient-to-br from-[#0A0A0B] via-[#2A0A0A] to-[#7F1D1D] p-6 text-white shadow-lg">
         <div className="absolute -right-10 -top-10 w-56 h-56 rounded-full bg-red-600/30 blur-3xl" />
         <div className="relative grid grid-cols-1 lg:grid-cols-5 gap-6 items-center">
@@ -1463,6 +1511,8 @@ function PolicyInsights({ policies }) {
           </div>
         </div>
       </div>
+
+      )}
 
       {/* HOW EACH PLAN PLAYS */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
@@ -1920,174 +1970,8 @@ function ReportsOverview({ statements, employees }) {
 }
 
 // ============================================================================
-// COMMISSION ENGINE: 4 illustrated steps
+// COMMISSION ENGINE: 4 steps
 // ============================================================================
-function EngineStepArt({ n }) {
-  const common = {
-    viewBox: "0 0 300 110",
-    className: "absolute inset-0 w-full h-full",
-    preserveAspectRatio: "xMaxYMid slice",
-  };
-  const defs = (
-    <defs>
-      <linearGradient id={`es${n}`} x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#0A0A0B" />
-        <stop offset="0.55" stopColor="#3B0D0D" />
-        <stop offset="1" stopColor="#B91C1C" />
-      </linearGradient>
-    </defs>
-  );
-  const art = {
-    1: (
-      <g>
-        <rect
-          x="170"
-          y="22"
-          width="78"
-          height="64"
-          rx="8"
-          fill="#fff"
-          opacity=".14"
-          transform="rotate(-8 209 54)"
-        />
-        <rect
-          x="190"
-          y="16"
-          width="78"
-          height="64"
-          rx="8"
-          fill="#fff"
-          opacity=".22"
-        />
-        <path
-          d="M204 34h50M204 46h50M204 58h32"
-          stroke="#fff"
-          strokeWidth="4"
-          strokeLinecap="round"
-          opacity=".7"
-        />
-        <circle cx="262" cy="78" r="15" fill="#EF4444" />
-        <path
-          d="M255 78l5 5 9-10"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </g>
-    ),
-    2: (
-      <g>
-        <ellipse cx="220" cy="84" rx="34" ry="10" fill="#EF4444" />
-        <ellipse cx="220" cy="72" rx="34" ry="10" fill="#F87171" />
-        <ellipse cx="220" cy="60" rx="34" ry="10" fill="#EF4444" />
-        <text
-          x="220"
-          y="64"
-          textAnchor="middle"
-          fontSize="14"
-          fontWeight="900"
-          fill="#450A0A"
-        >
-          ₹
-        </text>
-        <rect
-          x="252"
-          y="18"
-          width="40"
-          height="22"
-          rx="6"
-          fill="#fff"
-          opacity=".9"
-        />
-        <text
-          x="272"
-          y="33"
-          textAnchor="middle"
-          fontSize="11"
-          fontWeight="800"
-          fill="#B91C1C"
-        >
-          −5%
-        </text>
-      </g>
-    ),
-    3: (
-      <g>
-        <circle
-          cx="232"
-          cy="56"
-          r="30"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="6"
-          opacity=".25"
-          strokeDasharray="10 6"
-        />
-        <circle cx="232" cy="56" r="18" fill="#EF4444" />
-        <text
-          x="232"
-          y="62"
-          textAnchor="middle"
-          fontSize="18"
-          fontWeight="900"
-          fill="#fff"
-        >
-          %
-        </text>
-        <path
-          d="M170 92h60M262 24h28"
-          stroke="#fff"
-          strokeWidth="5"
-          strokeLinecap="round"
-          opacity=".5"
-        />
-        <circle cx="262" cy="24" r="6" fill="#fff" />
-      </g>
-    ),
-    4: (
-      <g>
-        <rect
-          x="186"
-          y="62"
-          width="18"
-          height="30"
-          rx="4"
-          fill="#fff"
-          opacity=".4"
-        />
-        <rect
-          x="212"
-          y="46"
-          width="18"
-          height="46"
-          rx="4"
-          fill="#fff"
-          opacity=".6"
-        />
-        <rect x="238" y="28" width="18" height="64" rx="4" fill="#F87171" />
-        <rect x="264" y="12" width="18" height="80" rx="4" fill="#EF4444" />
-        <path
-          d="M186 54l26-14 26-14 26-14"
-          stroke="#fff"
-          strokeWidth="3"
-          strokeLinecap="round"
-          fill="none"
-          opacity=".8"
-        />
-      </g>
-    ),
-  }[n];
-  return (
-    <svg {...common} aria-hidden="true">
-      {defs}
-      <rect width="300" height="110" fill={`url(#es${n})`} />
-      {art}
-    </svg>
-  );
-}
-
 function EngineSteps() {
   const steps = [
     {
@@ -2116,10 +2000,9 @@ function EngineSteps() {
       {steps.map((st) => (
         <div
           key={st.n}
-          className="relative overflow-hidden rounded-2xl border border-red-900/40 min-h-[150px] shadow-lg group transition-transform hover:-translate-y-1"
+          className="relative overflow-hidden rounded-2xl border border-red-900/40 min-h-[150px] shadow-lg bg-gradient-to-br from-[#0A0A0B] via-[#3B0D0D] to-[#B91C1C] transition-transform hover:-translate-y-1"
         >
-          <EngineStepArt n={st.n} />
-          <div className="relative p-4 flex flex-col justify-end h-full min-h-[150px] bg-gradient-to-t from-black/80 via-black/30 to-transparent">
+          <div className="relative p-4 flex flex-col justify-end h-full min-h-[150px]">
             <span className="w-8 h-8 rounded-lg bg-red-600 text-white text-sm font-extrabold flex items-center justify-center mb-auto shadow-md">
               {st.n}
             </span>
@@ -3447,6 +3330,462 @@ function ModuleAccessControl({ session, notify }) {
   );
 }
 
+// ============================================================================
+// MANAGER HOME: ABOUT CommissionOS (shown before Module 1) + SUBSCRIPTION EDITOR
+// ============================================================================
+function ModuleAbout({ org, setActiveModule }) {
+  const aims = [
+    "Make every commission transparent — each rupee traced back to a sale, a policy and a formula.",
+    "Replace spreadsheets and manual follow-ups with one controlled, auditable commission workflow.",
+    "Pay the right people the right amount, on time, every cycle.",
+    "Build trust between the company, its sales team and its channel partners.",
+  ];
+  const purposes = [
+    "Define commission policies once and apply them automatically to every validated sale.",
+    "Handle returns, disputes and adjustments without breaking the audit trail.",
+    "Give managers, employees and partners exactly the access their role needs.",
+    "Move statements through approval, payout and bank reconciliation in one flow.",
+  ];
+  const models = [
+    ["A", "Fixed percentage"],
+    ["B", "Flat amount per sale"],
+    ["C", "Slab / tier (marginal or attainment)"],
+    ["D", "Target bonus"],
+    ["E", "Product mix"],
+    ["F", "Partner referral"],
+    ["G", "Multi-level split"],
+  ];
+  const features = [
+    ["Commission Policies", "seven commission models to fit any sales structure.", ShieldCheck, "policies"],
+    ["Commission Dashboard", "live totals, trends and leaderboards.", LayoutDashboard, "dashboard"],
+    ["Disputes & Adjustments", "raise, resolve and adjust disputes with a full trail.", AlertTriangle, "disputes"],
+    ["Reports & Analytics", "13 reports with filters and CSV / Excel / PDF export.", BarChart3, "reports"],
+  ];
+  const visibleFeatures = features.filter(
+    ([, , , id]) => !MANAGER_HIDDEN_MODULES.includes(id),
+  );
+  const AboutStyles = () => (
+    <style>{`
+      .ab-card ul, .ab-card li { color: #e5e7eb; }
+      .ab-card strong { color: #ffffff; }
+      .ab-card button:hover { color: #ffffff; }
+      .ab-card span.bg-blue-50 { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.18); color: #fff; }
+    `}</style>
+  );
+  const Card = ({ title, icon: I, children }) => (
+    <div
+      className="ab-card group relative overflow-hidden rounded-2xl border border-red-900/60 shadow-lg p-6 text-white transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl"
+      style={{ backgroundImage: "linear-gradient(135deg,#101114 0%,#241416 58%,#4b171b 100%)" }}
+    >
+      <div className="absolute inset-x-0 top-0 h-1" style={{ background: "linear-gradient(90deg,#991b1b,#dc2626,#991b1b)" }} />
+      <div className="relative flex items-center gap-5">
+        <div className="min-w-0 flex-1 space-y-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-slate-700 to-[#991b1b] text-white shadow-md ring-2 ring-white/15 flex items-center justify-center shrink-0">
+              <I className="w-5 h-5" />
+            </div>
+            <h3 className="text-lg font-extrabold text-white tracking-tight">{title}</h3>
+          </div>
+          <div className="space-y-3">{children}</div>
+        </div>
+      </div>
+    </div>
+  );
+  const bullets = (list) => (
+    <ul className="space-y-2 text-sm text-slate-600">
+      {list.map((t) => (
+        <li key={t} className="flex items-start gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-500 mt-0.5 shrink-0" />
+          <span>{t}</span>
+        </li>
+      ))}
+    </ul>
+  );
+  // same look as Aim / Purpose, with a bold lead word
+  const bullets2 = (list) => (
+    <ul className="space-y-2 text-sm text-slate-600">
+      {list.map(([t, d]) => (
+        <li key={t} className="flex items-start gap-2.5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-500 mt-0.5 shrink-0" />
+          <span>
+            <strong className="text-slate-900">{t}</strong> — {d}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div className="space-y-6">
+      <AboutStyles />
+      <div className="relative overflow-hidden rounded-3xl p-8 sm:p-12 text-white bg-gradient-to-br from-[#050505] via-[#4A0E0E] to-[#DC2626] min-h-[320px]">
+        {/* background illustration: sales growth, commission coins, approval documents, connected network */}
+        <svg
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full"
+          viewBox="0 0 900 360"
+          preserveAspectRatio="xMaxYMid slice"
+        >
+          <defs>
+            <linearGradient id="abFade" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stopColor="#000" stopOpacity="0.55" />
+              <stop offset="0.55" stopColor="#000" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <g stroke="#fff" strokeOpacity="0.08">
+            {[60, 120, 180, 240, 300].map((y) => (
+              <line key={y} x1="0" x2="900" y1={y} y2={y} />
+            ))}
+          </g>
+          <g fill="#fff" fillOpacity="0.14">
+            {[
+              [520, 250, 34, 70], [566, 220, 34, 100], [612, 190, 34, 130],
+              [658, 150, 34, 170], [704, 120, 34, 200], [750, 80, 34, 240],
+            ].map(([x, y, w, h]) => (
+              <rect key={x} x={x} y={y} width={w} height={h} rx="6" />
+            ))}
+          </g>
+          <polyline
+            points="520,230 566,200 612,170 658,125 704,95 750,55 810,30"
+            fill="none" stroke="#FCD34D" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" strokeOpacity="0.9"
+          />
+          {[[520, 230], [566, 200], [612, 170], [658, 125], [704, 95], [750, 55], [810, 30]].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r="6" fill="#FCD34D" />
+          ))}
+          {[[640, 300, 34], [700, 318, 24], [585, 322, 20]].map(([x, y, r]) => (
+            <g key={x}>
+              <circle cx={x} cy={y} r={r} fill="#F59E0B" fillOpacity="0.9" />
+              <circle cx={x} cy={y} r={r - 5} fill="none" stroke="#fff" strokeOpacity="0.7" />
+              <text x={x} y={y + r / 3} textAnchor="middle" fontSize={r} fontWeight="800" fill="#fff">₹</text>
+            </g>
+          ))}
+          <g transform="translate(830,150) rotate(8)">
+            <rect width="92" height="116" rx="10" fill="#fff" fillOpacity="0.16" stroke="#fff" strokeOpacity="0.4" />
+            <rect x="12" y="16" width="52" height="7" rx="3" fill="#fff" fillOpacity="0.6" />
+            <rect x="12" y="34" width="68" height="6" rx="3" fill="#fff" fillOpacity="0.35" />
+            <rect x="12" y="48" width="60" height="6" rx="3" fill="#fff" fillOpacity="0.35" />
+            <circle cx="66" cy="92" r="14" fill="#10B981" />
+            <path d="M59 92 l5 5 l10 -11" stroke="#fff" strokeWidth="3.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+          <g stroke="#fff" strokeOpacity="0.3" strokeWidth="1.5">
+            <line x1="430" y1="60" x2="500" y2="110" /><line x1="500" y1="110" x2="470" y2="180" />
+            <line x1="500" y1="110" x2="570" y2="70" /><line x1="430" y1="60" x2="380" y2="120" />
+          </g>
+          {[[430, 60], [500, 110], [470, 180], [570, 70], [380, 120]].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r="9" fill="#fff" fillOpacity="0.35" stroke="#fff" strokeOpacity="0.7" />
+          ))}
+          <rect width="900" height="360" fill="url(#abFade)" />
+        </svg>
+        <div className="relative max-w-2xl">
+          <div className="text-[11px] font-bold uppercase tracking-widest text-white/70">
+            About
+          </div>
+          <h2 className="text-3xl sm:text-4xl font-extrabold mt-1">
+            {org?.productName || "Auron CommissionOS"}
+          </h2>
+          <p className="text-base font-semibold text-amber-200 mt-2">
+            Every commission, calculated and paid with confidence.
+          </p>
+          <p className="text-sm text-white/85 mt-3 leading-relaxed">
+            CommissionOS is a sales incentive operations platform. It calculates
+            commissions from your policies, routes them through approval and
+            payout, and keeps every disputed or adjusted amount traceable —
+            from the first sale to the final bank reconciliation. Sales teams
+            and channel partners always know what they earned and why.
+          </p>
+          <div className="flex flex-wrap gap-2 mt-5">
+            {["7 commission models", "12 connected modules", "13 reports", "Role-based access", "Full audit trail"].map((t) => (
+              <span key={t} className="px-3 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] font-bold">
+                {t}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-5">
+        <Card title="Our Aim" icon={Target}>{bullets(aims)}</Card>
+        <Card title="Purpose" icon={Info}>{bullets(purposes)}</Card>
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-5">
+        <Card title="Our Promises" icon={Award}>
+          {bullets2([
+            ["Accuracy", "every commission follows the policy and shows its formula."],
+            ["Transparency", "partners and employees see their own sales, statements and payouts."],
+            ["Control", "approvals, role-based access and a full audit history protect every change."],
+            ["Support", "questions and disputes reach a real person through Support Messaging and Contact Us."],
+          ])}
+        </Card>
+        <Card title="Features" icon={Sparkles}>
+          <ul className="space-y-2 text-sm text-slate-600">
+            {visibleFeatures.map(([t, d, , id]) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule(id)}
+                  className="flex items-start gap-2.5 text-left hover:text-blue-700"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 mt-0.5 shrink-0" />
+                  <span>
+                    <strong className="text-slate-900">{t}</strong> — {d}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+
+      <Card title="7 Commission Models" icon={Layers}>
+        <div className="flex flex-wrap gap-2">
+          {models.map(([k, t]) => (
+            <span key={k} className="px-3 py-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-xs font-bold">
+              Plan {k} · {t}
+            </span>
+          ))}
+        </div>
+      </Card>
+
+      <div className="grid md:grid-cols-2 gap-5">
+        <Card title="How CommissionOS works" icon={GitBranch}>
+          {bullets2([
+            ["Set up your team", "add organisation details, employees and channel partners."],
+            ["Create policies, record sales", "pick a model; each sale is validated before it earns commission."],
+            ["Calculate and correct", "the engine shows the formula; fixes are recorded adjustments."],
+            ["Approve, pay and review", "statements are locked and payouts matched with the bank."],
+          ])}
+        </Card>
+        <Card title="Who uses it" icon={Users}>
+          {bullets2([
+            ["Managers", "set up policies, watch dashboards and disputes, manage the subscription."],
+            ["Admins and finance", "control access, approve statements and reconcile payouts."],
+            ["Employees", "see their own commission and edit only the allowed sections."],
+            ["Partners", "see their own sales, commissions, statements and payouts."],
+          ])}
+        </Card>
+      </div>
+
+      <Card title="Why teams choose CommissionOS" icon={Zap}>
+        {bullets([
+          "One source of truth instead of scattered spreadsheets and chat threads.",
+          "Fewer disputes, because every payout comes with the formula and the sales behind it.",
+          "Faster month-end: statements, approvals and payouts follow one tracked flow.",
+          "Grows with you: start free, upgrade the plan as users, sales and policies increase.",
+        ])}
+      </Card>
+
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveModule("dashboard")}
+          className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2"
+        >
+          <LayoutDashboard className="w-4 h-4" /> Go to Module 1 — Commission Dashboard
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveModule("contact")}
+          className="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-2 hover:bg-slate-100"
+        >
+          <Phone className="w-4 h-4" /> Contact Us — Any Query?
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// manager: edit the subscription (active plan, billing cycle) AND each plan's price, limits and features
+function ManagerSubscriptionEditor({ org, setOrg, subscription, setSubscription, notify }) {
+  const [sub, setSub] = useState({
+    planId: subscription.planId || SAAS_PLANS[0].id,
+    billingCycle: subscription.billingCycle || "monthly",
+    autoRenew: subscription.autoRenew !== false,
+  });
+  const [editId, setEditId] = useState(subscription.planId || SAAS_PLANS[0].id);
+  const load = (id) => {
+    const p = SAAS_PLANS.find((x) => x.id === id) || SAAS_PLANS[0];
+    return {
+      monthlyPrice: p.monthlyPrice === null ? "" : String(p.monthlyPrice),
+      annualMonthlyPrice: p.annualMonthlyPrice === null ? "" : String(p.annualMonthlyPrice),
+      users: String(p.limits.users),
+      transactions: String(p.limits.transactions),
+      policies: String(p.limits.policies),
+      storageGB: String(p.limits.storageGB),
+      features: (p.features || []).join("\n"),
+    };
+  };
+  const [f, setF] = useState(() => load(editId));
+  useEffect(() => {
+    setF(load(editId));
+  }, [editId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const num = (v) => (String(v).trim() === "" ? null : Number(v));
+  const save = (e) => {
+    e.preventDefault();
+    const price = num(f.monthlyPrice);
+    const annual = num(f.annualMonthlyPrice);
+    const lim = {
+      users: Number(f.users),
+      transactions: Number(f.transactions),
+      policies: Number(f.policies),
+      storageGB: Number(f.storageGB),
+    };
+    if ([price, annual].some((v) => v !== null && (!Number.isFinite(v) || v < 0)))
+      return notify("Prices must be numbers (0 or more), or empty for Custom.", "error");
+    if (Object.values(lim).some((v) => !Number.isFinite(v) || v < 0))
+      return notify("Access limits must be numbers (0 or more).", "error");
+    const features = f.features.split("\n").map((x) => x.trim()).filter(Boolean);
+    setOrg((prev) => ({
+      ...prev,
+      planOverrides: {
+        ...(prev.planOverrides || {}),
+        [editId]: { monthlyPrice: price, annualMonthlyPrice: annual, limits: lim, features },
+      },
+    }));
+    setSubscription((prev) => ({ ...prev, ...sub }));
+    const name = (SAAS_PLANS.find((p) => p.id === editId) || {}).name;
+    notify(`${name} plan and subscription updated.`);
+    return undefined;
+  };
+  const resetPlan = () => {
+    setOrg((prev) => {
+      const next = { ...(prev.planOverrides || {}) };
+      delete next[editId];
+      return { ...prev, planOverrides: next };
+    });
+    const base = SAAS_PLANS_BASE.find((p) => p.id === editId);
+    if (base)
+      setF({
+        monthlyPrice: base.monthlyPrice === null ? "" : String(base.monthlyPrice),
+        annualMonthlyPrice: base.annualMonthlyPrice === null ? "" : String(base.annualMonthlyPrice),
+        users: String(base.limits.users),
+        transactions: String(base.limits.transactions),
+        policies: String(base.limits.policies),
+        storageGB: String(base.limits.storageGB),
+        features: base.features.join("\n"),
+      });
+    notify("Plan reset to the default price and access.");
+  };
+  const input =
+    "w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold focus:border-blue-600 focus:outline-none";
+  const lab = "text-[11px] font-bold text-slate-500 space-y-1 block";
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <form
+      onSubmit={save}
+      className="bg-white rounded-2xl border border-slate-200 border-l-4 border-l-blue-600 shadow-xs p-6 space-y-5"
+    >
+      <div>
+        <div className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+          <Edit3 className="w-4 h-4 text-blue-600" /> Edit Subscription, Price & Access
+        </div>
+        <p className="text-xs text-slate-500 mt-1">
+          Choose your active plan and billing cycle, then edit the price and access
+          (limits and features) of any plan. Changes show everywhere in the app.
+        </p>
+      </div>
+
+      <div className="grid sm:grid-cols-3 gap-4">
+        <label className={lab}>
+          Active plan
+          <select
+            className={input}
+            value={sub.planId}
+            onChange={(e) => setSub({ ...sub, planId: e.target.value })}
+          >
+            {SAAS_PLANS.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className={lab}>
+          Billing cycle
+          <select
+            className={input}
+            value={sub.billingCycle}
+            onChange={(e) => setSub({ ...sub, billingCycle: e.target.value })}
+          >
+            <option value="monthly">Monthly</option>
+            <option value="annual">Annual (save 20%)</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 sm:pt-6">
+          <input
+            type="checkbox"
+            checked={sub.autoRenew}
+            onChange={(e) => setSub({ ...sub, autoRenew: e.target.checked })}
+          />
+          Auto-renew
+        </label>
+      </div>
+
+      <div className="border-t border-slate-100 pt-5 space-y-4">
+        <label className={`${lab} max-w-xs`}>
+          Plan to edit (price & access)
+          <select className={input} value={editId} onChange={(e) => setEditId(e.target.value)}>
+            {SAAS_PLANS.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+        <div className="grid sm:grid-cols-2 gap-4">
+          <label className={lab}>
+            Monthly price (₹ / month, empty = Custom)
+            <input className={input} inputMode="numeric" value={f.monthlyPrice} onChange={set("monthlyPrice")} />
+          </label>
+          <label className={lab}>
+            Annual price (₹ / month when billed yearly)
+            <input className={input} inputMode="numeric" value={f.annualMonthlyPrice} onChange={set("annualMonthlyPrice")} />
+          </label>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <label className={lab}>
+            Users limit
+            <input className={input} inputMode="numeric" value={f.users} onChange={set("users")} />
+          </label>
+          <label className={lab}>
+            Transactions limit
+            <input className={input} inputMode="numeric" value={f.transactions} onChange={set("transactions")} />
+          </label>
+          <label className={lab}>
+            Policies limit
+            <input className={input} inputMode="numeric" value={f.policies} onChange={set("policies")} />
+          </label>
+          <label className={lab}>
+            Storage (GB)
+            <input className={input} inputMode="numeric" value={f.storageGB} onChange={set("storageGB")} />
+          </label>
+        </div>
+        <label className={lab}>
+          Features included (one per line)
+          <textarea
+            rows={5}
+            className={input}
+            value={f.features}
+            onChange={set("features")}
+          />
+        </label>
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="submit"
+          className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+        >
+          Save changes
+        </button>
+        <button
+          type="button"
+          onClick={resetPlan}
+          className="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100"
+        >
+          Reset this plan to default
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export default function App() {
   // Authentication & Workspace Session State
   const [session, setSession] = useState(null);
@@ -3466,9 +3805,9 @@ export default function App() {
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  // only #admin and #employee are portal addresses; anything else (e.g. #partner) is the plain Partner address
+  // Supported portal addresses include #partner and the #patner alias for Partner login.
   useEffect(() => {
-    if (hash && hash !== "#admin" && hash !== "#employee") {
+    if (hash && hash !== "#admin" && hash !== "#employee" && hash !== "#manager" && hash !== "#partner" && hash !== "#patner") {
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
       setHash("");
     }
@@ -3481,12 +3820,19 @@ export default function App() {
     return () => clearTimeout(t);
   }, [introDone]);
   const loginMode =
-    hash === "#admin" ? "admin" : hash === "#employee" ? "employee" : "user";
+    hash === "#partner" || hash === "#patner"
+      ? "user"
+      : hash === "#admin"
+        ? "admin"
+        : hash === "#employee"
+          ? "employee"
+          : "manager"; // the first (default) login page is the Manager portal
   const authRole = session ? session.role : null;
   ACCESS = authRole || "admin"; // read by the data hooks: view-only users / employees cannot send changes
   const isAdmin = authRole === "admin";
   const isEmployee = authRole === "employee";
   const isPartner = authRole === "user"; // the non-admin "user" role is shown as "Partner"
+  const isManager = isAdmin && isManagerEmail(session?.email); // manager home page (About first)
   const currentUser = session
     ? {
       name: session.name,
@@ -3663,10 +4009,12 @@ useEffect(() => {
   if (!session) return;
   const want =
     session.role === "admin"
-      ? "#admin"
+      ? isManagerEmail(session.email)
+        ? "#manager"
+        : "#admin"
       : session.role === "employee"
         ? "#employee"
-        : "";
+        : "#partner";
   if (window.location.hash.toLowerCase() !== want) {
     window.history.replaceState(
       null,
@@ -3720,13 +4068,24 @@ const applySession = (res) => {
   tokenStore.set(res.token);
   setSession(res.user);
   setRoleView(res.user.role === "admin" ? "owner" : "salesperson");
-  setActiveModule(res.user.role === "employee" ? "myprofile" : "dashboard");
+  setActiveModule(
+    res.user.role === "employee"
+      ? "myprofile"
+      : isManagerEmail(res.user.email)
+        ? "about"
+        : "dashboard",
+  );
   setMobileMenuOpen(false);
   notify(`Signed in as ${res.user.name} (${res.user.roleLabel}).`);
 };
 const authCall = async (path, body) => {
   try {
-    applySession(await api.post(path, { ...body, portal: loginMode }));
+    applySession(
+      await api.post(path, {
+        ...body,
+        portal: loginMode === "manager" ? "admin" : loginMode,
+      }),
+    );
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -3735,6 +4094,20 @@ const authCall = async (path, body) => {
 const signInWithEmail = (form) => authCall("/auth/login", form);
 const registerAccount = (form) => authCall("/auth/register", form);
 const googleSignIn = (payload) => authCall("/auth/google", payload);
+
+// manager header "Login" symbol -> leaves the manager workspace and opens the Partner login page
+const goToPartnerLogin = () => {
+  tokenStore.clear();
+  setSession(null);
+  setDataReady(false);
+  setMobileMenuOpen(false);
+  try {
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#partner`);
+  } catch (err) {
+    /* ignore */
+  }
+  setHash("#partner");
+};
 
 const handleSignOut = () => {
   tokenStore.clear();
@@ -3858,6 +4231,7 @@ if (!dataReady) {
   );
 }
 
+applyPlanOverrides(org && org.planOverrides);
 const activePlan =
   SAAS_PLANS.find((p) => p.id === subscription.planId) || SAAS_PLANS[2];
 // plan limits & locked features: admin and employees are never restricted; a partner gets exactly what the plan it paid for includes
@@ -3949,9 +4323,28 @@ const coreItems = [
     icon: BarChart3,
     roles: ["admin", "employee", "user"],
   },
-].filter((i) => i.roles.includes(authRole));
+].filter(
+  (i) =>
+    i.roles.includes(authRole) &&
+    !(isManager && MANAGER_HIDDEN_MODULES.includes(i.id)),
+);
 
 const navGroups = [
+  ...(isManager
+    ? [
+      {
+        title: "Manager Home",
+        items: [
+          {
+            id: "about",
+            label: "About CommissionOS",
+            badge: "Home",
+            icon: Info,
+          },
+        ],
+      },
+    ]
+    : []),
   ...(isEmployee
     ? [
       {
@@ -3989,7 +4382,7 @@ const navGroups = [
   {
     title: "Workspace Administration",
     items: [
-      ...(isAdmin
+      ...(isAdmin && !isManager
         ? [
           {
             id: "access",
@@ -4003,7 +4396,7 @@ const navGroups = [
         ? [
           {
             id: "messages",
-            label: "Support Messages",
+            label: isManager ? "Support Messaging" : "Support Messages",
             badge: "Inbox",
             icon: MessageSquare,
           },
@@ -4019,7 +4412,7 @@ const navGroups = [
           },
         ]
         : []),
-      ...(isPartner
+      ...(isPartner || isManager || isEmployee
         ? [
           {
             id: "contact",
@@ -4064,7 +4457,9 @@ const current = allNavItems.some((n) => n.id === activeModule) || activeModule =
   ? activeModule
   : isEmployee
     ? "myprofile"
-    : "dashboard";
+    : isManager
+      ? "about"
+      : "dashboard";
 
 // a module that needs a higher plan than the one subscribed
 const planLock =
@@ -4328,6 +4723,38 @@ return (
 
           <ThemeToggle />
 
+          {isManager && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveModule("account")}
+                title="Profile"
+                aria-label="Profile"
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+              >
+                <User className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModule("billing")}
+                title="Plans"
+                aria-label="Plans"
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+              >
+                <Crown className="w-4 h-4 text-amber-500" />
+              </button>
+              <button
+                type="button"
+                onClick={goToPartnerLogin}
+                title="Login"
+                aria-label="Login"
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+              >
+                <LogIn className="w-4 h-4" />
+              </button>
+            </>
+          )}
+
           {isAdmin && (
             <button
               onClick={() => setActiveModule("org")}
@@ -4351,6 +4778,9 @@ return (
         <div key={current} className="anim-module">
           {current === "audit" && (
             <ModuleAuditHistory audit={audit} org={org} />
+          )}
+          {current === "about" && isManager && (
+            <ModuleAbout org={org} setActiveModule={setActiveModule} />
           )}
           {current === "messages" && <ModuleMessages notify={notify} />}
           {current === "myprofile" && (
@@ -4422,7 +4852,8 @@ return (
               <ContactSupportCard
                 org={org}
                 setOrg={setOrg}
-                canEdit={false}
+                canEdit={isManager}
+                showForm={isPartner || isEmployee}
                 notify={notify}
                 defaultName={session.name}
                 defaultEmail={session.email}
@@ -4444,6 +4875,17 @@ return (
               currentUserEmail={session.email}
               currentUserName={session.name}
               accessLevel={authRole}
+              editSlot={
+                isManager ? (
+                  <ManagerSubscriptionEditor
+                    org={org}
+                    setOrg={setOrg}
+                    subscription={subscription}
+                    setSubscription={setSubscription}
+                    notify={notify}
+                  />
+                ) : null
+              }
               notify={notify}
             />
           )}
@@ -4462,6 +4904,7 @@ return (
               policies={policies}
               setPolicies={setPolicies}
               canManage={isAdmin}
+              hideLiveCalc={isManager}
               notify={notify}
             />
           )}
@@ -6447,6 +6890,7 @@ function ContactSupportCard({
   org,
   setOrg,
   canEdit = false,
+  showForm = true,
   notify,
   defaultName = "",
   defaultEmail = "",
@@ -6493,6 +6937,15 @@ function ContactSupportCard({
   );
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(org.address)}`;
 
+  const submitQuery = (e) => {
+    e.preventDefault();
+    if (!String(f.name || "").trim()) return notify("Please enter your name.", "error");
+    if (!/^\S+@\S+\.\S+$/.test(f.email || "")) return notify("Enter a valid email.", "error");
+    if (String(f.phone || "").replace(/\D/g, "").length < 10)
+      return notify("Enter a valid 10-digit phone number.", "error");
+    if (!String(f.message || "").trim()) return notify("Please type your query.", "error");
+    return submit(e);
+  };
   const submit = async (e) => {
     e.preventDefault();
     setSending(true);
@@ -6501,7 +6954,7 @@ function ContactSupportCard({
         name: f.name,
         email: f.email,
         phone: f.phone,
-        topic: f.topic,
+        topic: "General Query",
         message: f.message,
       });
       notify(
@@ -6509,7 +6962,7 @@ function ContactSupportCard({
           ? "Message sent. Our team has been e-mailed and will reply to you soon."
           : "Message sent. Our team will see it in the support inbox and reply to you soon.",
       );
-      setF({ ...blank, topic: f.topic });
+      setF({ ...blank });
     } catch (err) {
       notify(
         err.message || "Could not send your message. Please try again.",
@@ -6536,7 +6989,9 @@ function ContactSupportCard({
             Contact Us — Any Query?
           </h3>
           <p className="text-xs text-slate-500">
-            Reach us by email, call or WhatsApp, or send the form below.
+            {showForm
+              ? "Reach us by email, call or WhatsApp, or send the form below."
+              : "Reach us by email, call or WhatsApp — our support team is happy to help."}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -6594,187 +7049,130 @@ function ContactSupportCard({
           </div>
         </form>
       )}
-      <div className="grid grid-cols-1 lg:grid-cols-5">
-        <div className="lg:col-span-2 p-6 bg-slate-50 space-y-5 text-xs">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-[#0A0A0B] text-white font-extrabold flex items-center justify-center">
-              {String(contact.name || "S")
-                .split(" ")
-                .slice(0, 2)
-                .map((w) => w[0])
-                .join("")
-                .toUpperCase()}
-            </div>
-            <div>
-              <div className="text-sm font-bold text-slate-900">
-                {contact.name}
+      <div className={showForm ? "grid grid-cols-1 lg:grid-cols-2" : ""}>
+      {(
+        <div className="p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div
+                style={{ background: "linear-gradient(135deg,#DC2626,#BE123C)" }}
+                className="w-14 h-14 shrink-0 rounded-full text-white text-lg font-extrabold flex items-center justify-center shadow-md"
+              >
+                {String(contact.name || "S")
+                  .split(" ")
+                  .slice(0, 2)
+                  .map((w) => w[0])
+                  .join("")
+                  .toUpperCase()}
               </div>
-              <div className="text-slate-500">Customer Support</div>
+              <div>
+                <div className="text-lg font-extrabold text-slate-900">{contact.name}</div>
+                <div className="text-xs text-slate-500">Customer Support</div>
+              </div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <a
-              href={`mailto:${contact.email}`}
-              className={`${ic} bg-blue-600`}
-              title="Send email"
-            >
-              <Mail className="w-5 h-5" />
-            </a>
-            <a
-              href={`tel:+91${contact.phone}`}
-              className={`${ic} bg-sky-600`}
-              title="Call now"
-            >
-              <Phone className="w-5 h-5" />
-            </a>
-            <a
-              href={`https://wa.me/91${contact.phone}?text=${waText}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`${ic} bg-emerald-500`}
-              title="Chat on WhatsApp"
-            >
-              <MessageCircle className="w-5 h-5" />
-            </a>
-            <a
-              href={mapsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`${ic} bg-rose-500`}
-              title="Open in Maps"
-            >
-              <MapPin className="w-5 h-5" />
-            </a>
-          </div>
-          <div className="space-y-3">
-            <a
-              href={`mailto:${contact.email}`}
-              className="flex items-start gap-3 hover:text-blue-700"
-            >
-              <Mail className="w-4 h-4 mt-0.5 text-blue-600 shrink-0" />
-              <span>
-                <span className="block text-[10px] uppercase font-bold text-slate-400">
-                  Email
-                </span>
-                <span className="font-semibold text-slate-800 break-all">
-                  {contact.email}
-                </span>
-              </span>
-            </a>
-            <a
-              href={`tel:+91${contact.phone}`}
-              className="flex items-start gap-3 hover:text-blue-700"
-            >
-              <Phone className="w-4 h-4 mt-0.5 text-sky-600 shrink-0" />
-              <span>
-                <span className="block text-[10px] uppercase font-bold text-slate-400">
-                  Phone / WhatsApp
-                </span>
-                <span className="font-semibold text-slate-800">
-                  {contact.phoneDisplay}
-                </span>
-              </span>
-            </a>
-            <div className="flex items-start gap-3">
-              <Clock className="w-4 h-4 mt-0.5 text-amber-600 shrink-0" />
-              <span>
-                <span className="block text-[10px] uppercase font-bold text-slate-400">
-                  Office Hours
-                </span>
-                <span className="font-semibold text-slate-800">
-                  {contact.hours}
-                </span>
-                <span className="block text-slate-500">
-                  Available: {contact.days}
-                </span>
-              </span>
-            </div>
-            <a
-              href={mapsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-start gap-3 hover:text-blue-700"
-            >
-              <MapPin className="w-4 h-4 mt-0.5 text-rose-600 shrink-0" />
-              <span>
-                <span className="block text-[10px] uppercase font-bold text-slate-400">
-                  Address
-                </span>
-                <span className="font-semibold text-slate-800">
-                  {org.address}
-                </span>
-              </span>
-            </a>
+          <div className="flex flex-col gap-3 w-full max-w-3xl">
+            {[
+              [Mail, "text-blue-600", "Email", contact.email, "", [[Mail, `mailto:${contact.email}`, "bg-blue-600", "Send email"]]],
+              [Phone, "text-sky-600", "Phone / WhatsApp", contact.phoneDisplay, "", [
+                [Phone, `tel:+91${contact.phone}`, "bg-sky-600", "Call now"],
+              ]],
+              [Clock, "text-amber-600", "Office Hours", contact.hours, `Available: ${contact.days}`, [
+                [MessageCircle, `https://wa.me/91${contact.phone}?text=${waText}`, "bg-emerald-500", "Chat on WhatsApp"],
+              ]],
+              [MapPin, "text-rose-600", "Address", org.address, "", [[MapPin, mapsUrl, "bg-rose-500", "Open in Maps"]]],
+            ].map(([I, color, label, value, extra, actions]) => (
+              <div key={label} className="flex items-start gap-3 w-full py-1.5">
+                <div className={`w-6 shrink-0 flex items-center justify-center pt-0.5 ${color}`}>
+                  <I className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] leading-none uppercase font-bold tracking-wider text-slate-400">{label}</div>
+                  <div className="mt-1.5 text-sm font-bold text-slate-900 break-words">{value}</div>
+                  {extra ? <div className="text-xs text-slate-500 mt-0.5">{extra}</div> : null}
+                </div>
+                {actions.length > 0 && (
+                  <div className="flex items-center gap-2 shrink-0 ml-2">
+                    {actions.map(([AI, link, bg, title]) => (
+                      <a
+                        key={title}
+                        href={link}
+                        title={title}
+                        target={link.startsWith("http") ? "_blank" : undefined}
+                        rel="noopener noreferrer"
+                        className={`w-9 h-9 rounded-full ${bg} text-white flex items-center justify-center shadow-sm hover:scale-105 transition`}
+                      >
+                        <AI className="w-4 h-4" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
+      )}
+      {showForm && (
         <form
-          onSubmit={submit}
-          className="lg:col-span-3 p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs"
+          onSubmit={submitQuery}
+          className="px-6 py-5 border-t lg:border-t-0 lg:border-l border-slate-100 bg-slate-50 space-y-3 text-xs"
         >
           <div>
-            <label className="font-semibold block mb-1">Your Name *</label>
-            <input
-              required
-              value={f.name}
-              onChange={(e) => setF({ ...f, name: e.target.value })}
-              className={input}
-            />
+            <h4 className="text-sm font-bold text-slate-900">Write your query</h4>
+            <p className="text-xs text-slate-500">
+              Fill in your details and type your question. Our support team will reply to you.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-1 gap-3">
+            <div>
+              <label className="font-semibold block mb-1">Name</label>
+              <input
+                value={f.name}
+                onChange={(e) => setF({ ...f, name: e.target.value })}
+                placeholder="Your full name"
+                className={input}
+              />
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">Email</label>
+              <input
+                type="email"
+                value={f.email}
+                onChange={(e) => setF({ ...f, email: e.target.value })}
+                placeholder="you@example.com"
+                className={input}
+              />
+            </div>
+            <div>
+              <label className="font-semibold block mb-1">Phone number</label>
+              <input
+                type="tel"
+                value={f.phone}
+                onChange={(e) => setF({ ...f, phone: e.target.value })}
+                placeholder="10-digit mobile number"
+                className={input}
+              />
+            </div>
           </div>
           <div>
-            <label className="font-semibold block mb-1">Email *</label>
-            <input
-              required
-              type="email"
-              value={f.email}
-              onChange={(e) => setF({ ...f, email: e.target.value })}
-              className={input}
-            />
-          </div>
-          <div>
-            <label className="font-semibold block mb-1">Phone Number</label>
-            <input
-              value={f.phone}
-              onChange={(e) => setF({ ...f, phone: e.target.value })}
-              className={input}
-            />
-          </div>
-          <div>
-            <label className="font-semibold block mb-1">Topic</label>
-            <select
-              value={f.topic}
-              onChange={(e) => setF({ ...f, topic: e.target.value })}
-              className={input}
-            >
-              <option>Billing & Subscription</option>
-              <option>Technical Support</option>
-              <option>Product Demo</option>
-              <option>Enterprise Pricing</option>
-              <option>Other</option>
-            </select>
-          </div>
-          <div className="sm:col-span-2">
-            <label className="font-semibold block mb-1">Your Query *</label>
+            <label className="font-semibold block mb-1">Your query</label>
             <textarea
-              required
               rows={4}
               value={f.message}
               onChange={(e) => setF({ ...f, message: e.target.value })}
+              placeholder="Type your question or issue here…"
               className={input}
-              placeholder="Tell us how we can help…"
             />
           </div>
-          <div className="sm:col-span-2 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-slate-500">
-              We reply during office hours, {contact.days}.
-            </span>
-            <button
-              type="submit"
-              className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center gap-2 whitespace-nowrap"
-            >
-              <Send className="w-4 h-4" /> Send Query
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={sending}
+            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold flex items-center gap-2"
+          >
+            <Send className="w-4 h-4" /> {sending ? "Sending…" : "Send query"}
+          </button>
         </form>
+      )}
       </div>
     </div>
   );
@@ -6797,6 +7195,7 @@ function ModuleSubscriptionBilling({
   currentUserName,
   accessLevel = "admin",
   setOrg = () => { },
+  editSlot = null,
   notify,
 }) {
   const isAdmin = accessLevel === "admin";
@@ -7050,6 +7449,8 @@ function ModuleSubscriptionBilling({
           </div>
         </div>
       </div>
+
+      {editSlot}
 
       {/* Section 14: Subscription Plans Comparison Matrix */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
@@ -7812,26 +8213,8 @@ function ModuleDashboard({
     },
   ];
 
-  // Decorative illustration shown behind each KPI card (inline SVG, no external images)
-  const kpiArt = (label) => {
-    const wrap = (c, body) =>
-      `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 130' fill='none' stroke='${c}' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'>${body}</svg>`;
-    const map = {
-      "Total Eligible Sales": ["#2563eb", `<path d='M20 112h165'/><rect x='30' y='80' width='24' height='32' rx='3'/><rect x='70' y='62' width='24' height='50' rx='3'/><rect x='110' y='42' width='24' height='70' rx='3'/><rect x='150' y='20' width='24' height='92' rx='3'/><path d='M28 62l45-24 38 12 56-34'/><path d='M150 16h20v20'/>`],
-      "Calculated Commission": ["#6366f1", `<rect x='45' y='14' width='90' height='108' rx='12'/><rect x='58' y='28' width='64' height='22' rx='4'/><circle cx='68' cy='68' r='4'/><circle cx='90' cy='68' r='4'/><circle cx='112' cy='68' r='4'/><circle cx='68' cy='88' r='4'/><circle cx='90' cy='88' r='4'/><circle cx='112' cy='88' r='4'/><path d='M150 30l30 40M152 36a6 6 0 100 .1M178 66a6 6 0 100 .1'/>`],
-      "Pending Commission": ["#f59e0b", `<path d='M60 14h80M60 118h80'/><path d='M66 14c0 40 34 40 34 52s-34 12-34 52M134 14c0 40-34 40-34 52s34 12 34 52'/><path d='M82 100h36'/>`],
-      "Approved Commission": ["#059669", `<path d='M100 12l62 22v34c0 38-26 56-62 68-36-12-62-30-62-68V34z'/><path d='M70 70l22 22 40-44'/>`],
-      "Paid Commission": ["#0284c7", `<rect x='24' y='34' width='140' height='84' rx='14'/><path d='M24 54h140'/><path d='M130 12l36 14'/><circle cx='138' cy='86' r='10'/><path d='M44 98h40'/>`],
-      "Outstanding Payouts": ["#475569", `<rect x='28' y='28' width='144' height='94' rx='12'/><path d='M28 56h144M62 14v26M138 14v26'/><path d='M60 84h28M112 84h28M60 104h28'/>`],
-      "Reversed Commission": ["#e11d48", `<path d='M150 52a56 56 0 10 6 40'/><path d='M158 20v34h-34'/><path d='M84 62h30M84 82h30'/>`],
-    };
-    const [c, body] = map[label] || map["Total Eligible Sales"];
-    return { color: c, url: `url("data:image/svg+xml;utf8,${encodeURIComponent(wrap(c, body))}")` };
-  };
-
   const renderKpi = (kpi, idx) => {
     const Icon = kpi.icon;
-    const art = kpiArt(kpi.label);
     return (
       <div
         key={idx}
@@ -7843,14 +8226,8 @@ function ModuleDashboard({
           if (e.key === "Enter" || e.key === " ") setKpiDetail(kpi);
         }}
         title="Click to view full details"
-        style={{ backgroundImage: `linear-gradient(135deg, ${art.color}14, transparent 60%)` }}
         className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs hover:shadow-md hover:border-blue-300 transition flex flex-col gap-3 cursor-pointer relative overflow-hidden group"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-3 -bottom-2 w-44 h-28 opacity-[0.16] group-hover:opacity-30 group-hover:scale-110 transition-all duration-500 bg-no-repeat bg-contain bg-right-bottom"
-          style={{ backgroundImage: art.url }}
-        />
         <div className="flex items-center justify-between relative">
           <div
             className={`w-10 h-10 rounded-xl bg-gradient-to-br ${kpi.accent} text-white flex items-center justify-center shadow-sm`}
@@ -8990,7 +9367,7 @@ function ModuleEmployees({
 // ============================================================================
 // MODULE 3: COMMISSION POLICIES (ALL 7 MODELS + SIMULATOR + VERSIONS)
 // ============================================================================
-function ModulePolicies({ policies, setPolicies, canManage = true, notify }) {
+function ModulePolicies({ policies, setPolicies, canManage = true, hideLiveCalc = false, notify }) {
   const [selectedPolicy, setSelectedPolicy] = useState(policies[0]);
   const [simSales, setSimSales] = useState(400000);
   const [simCount, setSimCount] = useState(10);
@@ -9175,83 +9552,6 @@ function ModulePolicies({ policies, setPolicies, canManage = true, notify }) {
   return (
     <div className="space-y-6">
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0A0A0B] via-[#3B0D0D] to-[#DC2626] text-white p-7 shadow-lg">
-        <svg
-          className="absolute inset-0 w-full h-full opacity-[0.12]"
-          aria-hidden="true"
-        >
-          <defs>
-            <pattern
-              id="pol-grid"
-              width="32"
-              height="32"
-              patternUnits="userSpaceOnUse"
-            >
-              <path d="M32 0H0V32" fill="none" stroke="#fff" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill="url(#pol-grid)" />
-        </svg>
-        <svg
-          className="absolute right-6 bottom-0 h-full max-h-44 w-auto hidden md:block"
-          viewBox="0 0 320 180"
-          aria-hidden="true"
-        >
-          <g opacity="0.95">
-            <rect x="20" y="110" width="34" height="60" rx="6" fill="#FCA5A5" />
-            <rect x="66" y="85" width="34" height="85" rx="6" fill="#60A5FA" />
-            <rect
-              x="112"
-              y="55"
-              width="34"
-              height="115"
-              rx="6"
-              fill="#3B82F6"
-            />
-            <rect
-              x="158"
-              y="25"
-              width="34"
-              height="145"
-              rx="6"
-              fill="#FBBF24"
-            />
-            <polyline
-              points="37,100 83,72 129,44 175,14"
-              fill="none"
-              stroke="#fff"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <circle cx="175" cy="14" r="6" fill="#fff" />
-            <path
-              d="M262 30 L300 44 V82 C300 106 284 122 262 132 C240 122 224 106 224 82 V44 Z"
-              fill="#fff"
-              opacity="0.95"
-            />
-            <path
-              d="M246 82 L258 94 L280 68"
-              fill="none"
-              stroke="#DC2626"
-              strokeWidth="6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <ellipse cx="248" cy="160" rx="26" ry="8" fill="#FBBF24" />
-            <ellipse cx="248" cy="152" rx="26" ry="8" fill="#FCD34D" />
-            <ellipse cx="248" cy="144" rx="26" ry="8" fill="#FBBF24" />
-            <text
-              x="248"
-              y="148"
-              textAnchor="middle"
-              fontSize="11"
-              fontWeight="800"
-              fill="#92400E"
-            >
-              ₹
-            </text>
-          </g>
-        </svg>
         <div className="relative max-w-xl space-y-2">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 border border-white/20 text-[11px] font-bold">
             <ShieldCheck className="w-3.5 h-3.5" /> Commission Policies
@@ -9909,7 +10209,7 @@ function ModulePolicies({ policies, setPolicies, canManage = true, notify }) {
         </div>
       )}
 
-      <PolicyInsights policies={policies} />
+      {!hideLiveCalc && <PolicyInsights policies={policies} />}
     </div>
   );
 }
