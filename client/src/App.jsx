@@ -152,15 +152,13 @@ import {
 const MANAGER_EMAIL = "krish@alphaauron.com";
 const MANAGER_PASSWORD = "Krish@123";
 const MANAGER_NAME = "Krish";
-// modules the manager does not get (M2, M4, M5, M6, M8, M9, M10)
+// modules the manager does not get (M2, M5, M6, M8, M9). M4 Sales Transactions and M10 Payouts & Reconciliation are included.
 const MANAGER_HIDDEN_MODULES = [
   "employees",
-  "transactions",
   "calculator",
   "reversals",
   "statements",
   "approvals",
-  "payouts",
 ];
 const isManagerEmail = (e) =>
   String(e || "").trim().toLowerCase() === MANAGER_EMAIL;
@@ -2604,6 +2602,37 @@ function PublicSite({ onSignIn }) {
   const [faq, setFaq] = useState(0);
   const [demoMsg, setDemoMsg] = useState(null);
   const [sending, setSending] = useState(false);
+  // company name, logo, product name and plan prices come from what the admin / manager saved (Organisation Settings, Edit Subscription)
+  const [site, setSite] = useState(null);
+  useEffect(() => {
+    let on = true;
+    const load = () =>
+      api.get("/public/site").then((d) => { if (on) setSite(d || null); }).catch(() => { /* keep the last values */ });
+    load();
+    const id = setInterval(load, 30000);
+    return () => { on = false; clearInterval(id); };
+  }, []);
+  if (site && site.planOverrides) applyPlanOverrides(site.planOverrides);
+  const brand = (site && site.org) || {};
+  const brandName = brand.productName || "CommissionOS";
+  const companyName = brand.name || "";
+  const brandLogo = (
+    <>
+      {brand.logoDataUrl ? (
+        <span className="ps-mark" style={{ background: "none", boxShadow: "none", overflow: "hidden", padding: 0 }}>
+          <img src={brand.logoDataUrl} alt={brandName} style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 12 }} />
+        </span>
+      ) : (
+        <span className="ps-mark" style={brand.accentColor ? { background: brand.accentColor } : undefined}>
+          {brandName.charAt(0).toUpperCase()}
+        </span>
+      )}
+      <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.15, textAlign: "left" }}>
+        <span>{brandName}</span>
+        {companyName && <small style={{ fontSize: 10, fontWeight: 600, opacity: 0.7, letterSpacing: 0 }}>{companyName}</small>}
+      </span>
+    </>
+  );
   const go = (p) => {
     setPage(p);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2636,12 +2665,11 @@ function PublicSite({ onSignIn }) {
       `Currency: ${demo.cur}`,
     ].join("\n");
     try {
-      await api.post("/contact", { name: fullName, email: demo.email, phone: demo.phone, topic: "Free demo request", message });
-      setDemoMsg({ ok: true, t: "Thank you. Our team has received your request and will contact you soon." });
+      await api.post("/public/demo-request", { name: fullName, email: demo.email, phone: demo.phone, topic: "Free demo request", message });
+      setDemoMsg({ ok: true, t: "Thank you. Your demo request has been sent to our team. We will contact you soon, and a confirmation is on its way to your e-mail." });
       setDemo(blankDemo);
     } catch (err) {
-      window.location.href = `mailto:${SUPPORT_CONTACT.email}?subject=${encodeURIComponent("Free demo request")}&body=${encodeURIComponent(`Phone: ${demo.phone}\nEmail: ${demo.email}\n${message}`)}`;
-      setDemoMsg({ ok: true, t: "Your mail app opened with the request. Press send to share it with our team." });
+      setDemoMsg({ ok: false, t: (err && err.message) || "We could not send your request just now. Please try again in a moment." });
     }
     setSending(false);
     return undefined;
@@ -2655,12 +2683,12 @@ function PublicSite({ onSignIn }) {
           Every commission, calculated and paid with <span className="ps-red">confidence.</span>
         </h1>
         <p className="ps-p">
-          CommissionOS calculates commissions from your policies, routes them through approval and payout, and keeps every adjusted amount traceable, from the first sale to the final bank reconciliation.
+          {brandName} calculates commissions from your policies, routes them through approval and payout, and keeps every adjusted amount traceable, from the first sale to the final bank reconciliation.
         </p>
         <div className="ps-row">
           <button className="ps-btn ps-primary" onClick={() => go("plans")}>Explore plans →</button>
           <button className="ps-btn" onClick={() => go("demo")}>Request a free demo</button>
-          <button className="ps-btn" onClick={onSignIn}>Sign in to CommissionOS</button>
+          <button className="ps-btn" onClick={onSignIn}>Sign in to {brandName}</button>
         </div>
         <div className="ps-ticks"><span>Clear ownership</span><span>Full audit trail</span><span>Role-based access</span></div>
       </div>
@@ -2731,7 +2759,7 @@ function PublicSite({ onSignIn }) {
           <div className="ps-center">
             <div className="ps-eyebrow">The problem we solve</div>
             <h2 className="ps-h2">Commission work should not run on guesswork.</h2>
-            <p className="ps-p">Most teams still calculate commission in spreadsheets. CommissionOS replaces that with one controlled flow.</p>
+            <p className="ps-p">Most teams still calculate commission in spreadsheets. {brandName} replaces that with one controlled flow.</p>
           </div>
           <div className="ps-grid4">
             {[
@@ -2768,7 +2796,7 @@ function PublicSite({ onSignIn }) {
           <div className="ps-center">
             <div className="ps-eyebrow">A closer look</div>
             <h2 className="ps-h2">Tools for the work behind every payout.</h2>
-            <p className="ps-p">Choose a feature to see how CommissionOS helps your daily work.</p>
+            <p className="ps-p">Choose a feature to see how {brandName} helps your daily work.</p>
           </div>
           <div className="ps-explore">
             <div>
@@ -2892,11 +2920,11 @@ function PublicSite({ onSignIn }) {
   const sendRegistrationRequest = async (plan) => {
     const message = `Starter plan sign-up request. Please send the one-time organisation registration link to ${payEmail}.`;
     try {
-      await api.post("/contact", { name: payEmail.split("@")[0], email: payEmail, phone: "0000000000", topic: "Plan sign-up", message });
+      await api.post("/public/demo-request", { name: payEmail.split("@")[0], email: payEmail, phone: "0000000000", topic: "Plan sign-up", message });
+      setPayMsg({ ok: true, t: `Request received. We will email a one-time organisation registration link to ${payEmail}.` });
     } catch (err) {
-      window.location.href = `mailto:${SUPPORT_CONTACT.email}?subject=${encodeURIComponent(`${plan.name} plan sign-up`)}&body=${encodeURIComponent(message)}`;
+      setPayMsg({ ok: false, t: (err && err.message) || "We could not send your request just now. Please try again." });
     }
-    setPayMsg({ ok: true, t: `Request received. We will email a one-time organisation registration link to ${payEmail}.` });
   };
 
   const continueToPayment = async () => {
@@ -2940,7 +2968,7 @@ function PublicSite({ onSignIn }) {
         key,
         amount,
         currency: "INR",
-        name: "CommissionOS",
+        name: brandName,
         description: `${plan.name} plan · ${yearly ? "Yearly" : "Monthly"}`,
         ...(orderId ? { order_id: orderId } : {}),
         prefill: { email: payEmail },
@@ -2952,7 +2980,25 @@ function PublicSite({ onSignIn }) {
           } catch (e) {
             /* the payment is already captured by Razorpay; the confirm call only triggers the e-mail */
           }
-          setPayMsg({ ok: true, t: `Payment successful. Payment ID: ${r.razorpay_payment_id}. We will email a one-time organisation registration link to ${payEmail}.` });
+          // the server checks the payment with Razorpay, then e-mails the tax invoice and the payment receipt to the payer
+          let mailed = true;
+          try {
+            await api.post("/public/payment-receipt", {
+              paymentId: r.razorpay_payment_id,
+              orderId: r.razorpay_order_id || orderId || "",
+              planId: plan.id,
+              cycle: yearly ? "yearly" : "monthly",
+              email: payEmail,
+            });
+          } catch (e) {
+            mailed = false;
+          }
+          setPayMsg({
+            ok: true,
+            t: mailed
+              ? `Payment successful. Payment ID: ${r.razorpay_payment_id}. Your invoice and receipt have been e-mailed to ${payEmail}, and we will send a one-time organisation registration link to the same address.`
+              : `Payment successful. Payment ID: ${r.razorpay_payment_id}. We could not send the invoice e-mail just now; our team will e-mail your invoice and receipt to ${payEmail} shortly.`,
+          });
           setPayBusy(false);
         },
         modal: { ondismiss: () => setPayBusy(false) },
@@ -2990,7 +3036,7 @@ function PublicSite({ onSignIn }) {
       <div className="ps-demo">
         <div className="ps-demo-l">
           <span className="ps-badge"><i /> FREE · NO PAYMENT REQUIRED</span>
-          <div className="ps-eyebrow" style={{ marginTop: 18 }}>Try CommissionOS</div>
+          <div className="ps-eyebrow" style={{ marginTop: 18 }}>Try {brandName}</div>
           <h2 className="ps-h1" style={{ fontSize: "clamp(32px,4.2vw,50px)" }}>See how your team can work in one clear space.</h2>
           <p className="ps-p">Request a personal demo workspace. Our team will review your details and contact you to help activate it.</p>
           {[
@@ -3049,10 +3095,10 @@ function PublicSite({ onSignIn }) {
   const About = () => (
     <div className="ps-page ps-wrap" style={{ paddingTop: 40 }}>
       <section className="ps-about-hero">
-        <div className="ps-eyebrow">About CommissionOS</div>
+        <div className="ps-eyebrow">About {brandName}</div>
         <h1 className="ps-h1" style={{ maxWidth: 820 }}>Commission management, <span className="ps-red">finally clear.</span></h1>
         <p className="ps-p" style={{ maxWidth: 720 }}>
-          CommissionOS is a sales incentive operations platform. It calculates commissions from your policies, routes them through approval and payout, and keeps every disputed or adjusted amount traceable, from the first sale to the final bank reconciliation. Sales teams and channel partners always know what they earned, and why.
+          {brandName} is a sales incentive operations platform. It calculates commissions from your policies, routes them through approval and payout, and keeps every disputed or adjusted amount traceable, from the first sale to the final bank reconciliation. Sales teams and channel partners always know what they earned, and why.
         </p>
         <div className="ps-stats">
           {[[7, "", "Commission models"], [12, "", "Connected modules"], [13, "", "Reports and exports"], [100, "%", "Traceable amounts"]].map(([n, s, l]) => (
@@ -3083,7 +3129,7 @@ function PublicSite({ onSignIn }) {
             <div className="ps-eyebrow">Our story</div>
             <h3 style={{ fontSize: 22 }}>Built to end commission guesswork.</h3>
             <p style={{ marginBottom: 10 }}>Sales teams and channel partners often wait for statements that nobody can fully explain. Finance teams spend days rebuilding numbers from spreadsheets and chat threads.</p>
-            <p>CommissionOS was built to change that. Every commission starts with a sale, follows a policy, shows its formula, and ends in an approved, locked and paid statement.</p>
+            <p>{brandName} was built to change that. Every commission starts with a sale, follows a policy, shows its formula, and ends in an approved, locked and paid statement.</p>
           </div>
           <div className="ps-card">
             <div className="ps-eyebrow">What we believe</div>
@@ -3117,13 +3163,13 @@ function PublicSite({ onSignIn }) {
       <section className="ps-sec">
         <div className="ps-grid2" style={{ alignItems: "stretch" }}>
           <div className="ps-card">
-            <div className="ps-eyebrow">Why teams choose CommissionOS</div>
+            <div className="ps-eyebrow">Why teams choose {brandName}</div>
             {["One source of truth instead of scattered spreadsheets and chat threads.", "Fewer disputes, because every payout comes with the formula and the sales behind it.", "Faster month-end: statements, approvals and payouts follow one tracked flow.", "Grows with you: start free, upgrade the plan as users, sales and policies increase."].map((x) => <div className="ps-li" key={x} style={{ fontSize: 12 }}>{x}</div>)}
           </div>
           <div className="ps-card">
             <div className="ps-eyebrow">Behind the product</div>
             <h3 style={{ fontSize: 19 }}>Alpha Auron Private Limited</h3>
-            <p>CommissionOS is built by Alpha Auron, a financial technology and artificial intelligence company based in Andhra Pradesh, India. We build workspaces that bring finance and sales teams onto one clear, connected flow.</p>
+            <p>{brandName} is built by Alpha Auron, a financial technology and artificial intelligence company based in Andhra Pradesh, India. We build workspaces that bring finance and sales teams onto one clear, connected flow.</p>
             <div className="ps-row"><button className="ps-btn ps-primary" onClick={() => go("contact")}>Contact the team →</button></div>
           </div>
         </div>
@@ -3135,10 +3181,10 @@ function PublicSite({ onSignIn }) {
   const Contact = () => (
     <div className="ps-page ps-wrap" style={{ paddingTop: 40 }}>
       <div className="ps-card" style={{ padding: 32 }}>
-        <div className="ps-eyebrow">Contact CommissionOS</div>
+        <div className="ps-eyebrow">Contact {brandName}</div>
         <h2 className="ps-h2" style={{ fontSize: 30 }}>Connect with the team behind the product.</h2>
         <p className="ps-p" style={{ maxWidth: 900, fontSize: 13 }}>
-          CommissionOS is a commission and incentive operations workspace from Alpha Auron Private Limited, a financial technology and artificial intelligence company. For product, partnership, or general enquiries, use the published Alpha Auron contact channels below.
+          {brandName} is a commission and incentive operations workspace from Alpha Auron Private Limited, a financial technology and artificial intelligence company. For product, partnership, or general enquiries, use the published Alpha Auron contact channels below.
         </p>
         <hr style={{ border: 0, borderTop: "1px solid rgba(255,255,255,.1)", margin: "22px 0" }} />
         <div className="ps-cbox">
@@ -3203,7 +3249,7 @@ function PublicSite({ onSignIn }) {
       <div className="ps-glow" style={{ width: 520, height: 520, background: "rgba(185,28,28,.16)", top: 260, right: -200 }} />
       <nav className="ps-nav">
         <div className="ps-nav-in">
-          <button className="ps-logo" onClick={() => go("home")}><span className="ps-mark">C</span>CommissionOS</button>
+          <button className="ps-logo" onClick={() => go("home")}>{brandLogo}</button>
           <div className="ps-tabs">
             {PS_PAGES.map(([k, l]) => (
               <button key={k} className={`ps-tab ${page === k ? "ps-on" : ""}`} onClick={() => go(k)}>{l}</button>
@@ -3269,7 +3315,7 @@ function PublicSite({ onSignIn }) {
       <footer className="ps-wrap ps-foot">
         <div className="ps-fgrid">
           <div>
-            <button className="ps-logo" style={{ padding: 0 }} onClick={() => go("home")}><span className="ps-mark">C</span>CommissionOS</button>
+            <button className="ps-logo" style={{ padding: 0 }} onClick={() => go("home")}>{brandLogo}</button>
             <p style={{ margin: "12px 0 0", maxWidth: 300, lineHeight: 1.6 }}>Enterprise revenue and incentive cloud. Calculate, approve and pay every commission with a full audit trail.</p>
             <p style={{ margin: "10px 0 0", color: "var(--faint)" }}>A product of Alpha Auron Private Limited.</p>
           </div>
@@ -3297,7 +3343,7 @@ function PublicSite({ onSignIn }) {
         </div>
         <div className="ps-flegal">
           <span>CIN U62099AP2026PTC124821 · GSTIN 37ABFCA2197M1Z7</span>
-          <span>© {new Date().getFullYear()} CommissionOS. Developed by Alpha Auron.</span>
+          <span>© {new Date().getFullYear()} {companyName || brandName}. Developed by Alpha Auron.</span>
         </div>
       </footer>
     </div>
@@ -5176,6 +5222,21 @@ export default function App() {
 // everybody who signs in sees the same workspace the admin sees (employees / users: read-only, see viewOnly.js)
 useEffect(() => {
   if (session && tokenStore.get()) loadWorkspace();
+}, [session, loadWorkspace]);
+
+// employees and partners are read-only: keep their workspace in step with what the admin / manager change
+// (company name, logo, product name, plans, policies ...) every 30 seconds and when the tab is shown again
+useEffect(() => {
+  if (!session || session.role === "admin" || !tokenStore.get()) return undefined;
+  const tick = () => {
+    if (!document.hidden) loadWorkspace();
+  };
+  const id = setInterval(tick, 30000);
+  document.addEventListener("visibilitychange", tick);
+  return () => {
+    clearInterval(id);
+    document.removeEventListener("visibilitychange", tick);
+  };
 }, [session, loadWorkspace]);
 
 // after sign-in the address shows the portal the person belongs to (#admin / #employee / plain for users)

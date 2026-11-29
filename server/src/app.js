@@ -88,6 +88,12 @@ function createApp() {
   app.use("/api/invites", inviteLimiter);
   app.post("/api/contact", contactLimiter); // only the public form is rate limited, not the admin inbox
 
+  // public home-page endpoints (no login): GET /api/public/site, POST /api/public/demo-request, POST /api/public/payment-receipt
+  // keep this BEFORE the "/api" routers below, otherwise they answer first (login required / "Route not found")
+  app.post("/api/public/demo-request", contactLimiter);
+  app.post("/api/public/payment-receipt", contactLimiter);
+  app.use("/api/public", require("./routes/publicSite"));
+
   // public: invites (token based), contact form
   app.use("/api", require("./routes/invites"));
   app.use("/api", require("./routes/contact"));
@@ -116,4 +122,3 @@ function createApp() {
 }
 
 module.exports = { createApp };
-
