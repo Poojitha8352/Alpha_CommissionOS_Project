@@ -2129,6 +2129,1181 @@ function ModuleMessages({ notify }) {
 // ============================================================================
 // OPENING ANIMATION (shown when the app opens, before the login page) — styles: "intro-*" in styles.css
 // ============================================================================
+// ============================================================================
+// PUBLIC WEBSITE shown before the Manager sign-in (Home, Plans, Free demo, About, Contact, User manual)
+// ============================================================================
+const PS_CSS = `
+.ps-root{min-height:100vh;background:var(--bgfx);background-attachment:fixed;color:var(--tx);font-family:inherit;position:relative;overflow-x:hidden}
+.ps-root *{box-sizing:border-box}
+.ps-root{--bg:#070405;--bgfx:radial-gradient(900px 520px at 8% -8%,rgba(185,28,28,.26),transparent 62%),radial-gradient(800px 520px at 100% 28%,rgba(127,29,29,.24),transparent 62%),radial-gradient(700px 480px at 30% 100%,rgba(185,28,28,.12),transparent 60%),#070405;--nav:rgba(12,5,5,.84);--hd:#fff;--tx:#e6dcdc;--mut:#bdaeae;--faint:#9a8888;--c1:#0a0a0b;--c2:#2b0c0c;--bd:rgba(239,68,68,.3);--hov:rgba(239,68,68,.14);--ol:rgba(255,255,255,.92);--ol2:rgba(255,255,255,.3);--pan:#150909;--pan2:#1f0c0c;--inp:#0d0606;--tagtx:#fca5a5;--okc:#86efac;--errc:#fca5a5;--gl:1;color-scheme:dark}
+.ps-root[data-theme="light"]{--bg:#f6f6f8;--bgfx:#f6f6f8;--nav:rgba(255,255,255,.88);--hd:#0f0f12;--tx:#3f3f46;--mut:#52525b;--faint:#6b6b75;--c1:#ffffff;--c2:#fbfbfc;--bd:rgba(0,0,0,.13);--hov:rgba(0,0,0,.05);--ol:rgba(15,15,18,.75);--ol2:rgba(15,15,18,.18);--pan:#f4f4f5;--pan2:#ececee;--inp:#ffffff;--tagtx:#b91c1c;--okc:#15803d;--errc:#b91c1c;--gl:.45;color-scheme:light}
+.ps-glow{opacity:var(--gl)}
+.ps-root[data-theme="light"] .ps-mock,.ps-root[data-theme="light"] .ps-card{box-shadow:0 10px 30px -14px rgba(0,0,0,.18)}
+.ps-banner,.ps-mh{--hd:#fff;--tx:#e4e4e7;--mut:#d4d4d8;--bd:rgba(255,255,255,.22);--hov:rgba(255,255,255,.1);color:#fff}
+.ps-mh button{color:#fff}
+.ps-themebtn{width:42px;height:42px;padding:0;justify-content:center;font-size:15px}
+
+.ps-glow{position:absolute;border-radius:9999px;filter:blur(110px);pointer-events:none}
+.ps-nav{position:sticky;top:0;z-index:40;box-shadow:0 1px 0 var(--bd);backdrop-filter:blur(14px);background:var(--nav);border-bottom:1px solid var(--bd)}
+.ps-nav-in{max-width:1180px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.ps-logo{display:flex;align-items:center;gap:10px;cursor:pointer;background:none;border:0;color:var(--hd);font-weight:800;font-size:15px;letter-spacing:.02em}
+.ps-mark{color:#fff;width:34px;height:34px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,#dc2626,#7f1d1d);color:var(--hd);font-weight:800;box-shadow:0 0 22px rgba(239,68,68,.45)}
+.ps-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 auto}
+.ps-tab{padding:8px 14px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--mut);font-size:11px;font-weight:600;cursor:pointer;transition:.2s}
+.ps-tab:hover{color:var(--hd);background:var(--hov)}
+.ps-tab.ps-on{color:#fff;background:#dc2626;border-color:transparent}
+.ps-btn{display:inline-flex;align-items:center;gap:8px;padding:11px 20px;border-radius:12px;border:1px solid var(--ol);background:var(--hov);color:var(--hd);font-weight:700;font-size:12px;cursor:pointer;transition:.2s;text-decoration:none}
+.ps-btn:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.4)}
+.ps-btn.ps-primary{color:#fff;background:#dc2626;border-color:transparent;box-shadow:0 8px 24px -8px rgba(220,38,38,.65)}
+.ps-btn.ps-primary:hover{background:#b91c1c;box-shadow:0 12px 30px -6px rgba(220,38,38,.8)}
+.ps-wrap{max-width:1180px;margin:0 auto;padding:0 20px;position:relative;z-index:2}
+.ps-hero{display:grid;grid-template-columns:1.05fr .95fr;gap:40px;align-items:center;padding:70px 0 50px}
+.ps-eyebrow{font-size:11px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:#ef4444}
+.ps-h1{font-size:clamp(28px,3.8vw,42px);line-height:1.04;font-weight:800;color:var(--hd);margin:14px 0 18px;letter-spacing:-.02em}
+.ps-h2{font-size:clamp(22px,2.6vw,30px);line-height:1.1;font-weight:800;color:var(--hd);margin:10px 0 12px;letter-spacing:-.01em}
+.ps-red{color:#ef4444}
+.ps-p{color:var(--mut);font-size:14px;line-height:1.65;margin:0}
+.ps-row{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.ps-ticks{display:flex;gap:18px;flex-wrap:wrap;margin-top:22px;font-size:11px;color:var(--mut)}
+.ps-ticks span::before{content:"✓ ";color:#ef4444;font-weight:800}
+.ps-card{background:linear-gradient(135deg,var(--c1),var(--c2));border:1px solid var(--bd);border-radius:20px;padding:22px;position:relative;transition:.3s;overflow:hidden}
+.ps-card:hover{border-color:rgba(239,68,68,.6);box-shadow:0 18px 50px -14px rgba(239,68,68,.3);transform:translateY(-3px)}
+.ps-card h3{color:var(--hd);font-size:16px;font-weight:800;margin:10px 0 6px}
+.ps-card p{color:var(--mut);font-size:12px;line-height:1.55;margin:0}
+.ps-ico{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:var(--pan);border:1px solid rgba(239,68,68,.5);color:#ef4444;font-weight:800;box-shadow:0 0 18px rgba(239,68,68,.25)}
+.ps-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.ps-grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.ps-grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.ps-sec{padding:56px 0}
+.ps-center{text-align:center;max-width:700px;margin:0 auto 34px}
+.ps-mock{background:var(--pan);border:1px solid var(--ol);border-radius:22px;padding:18px;box-shadow:0 30px 80px -20px rgba(239,68,68,.35);animation:psFloat 6s ease-in-out infinite}
+.ps-mock-top{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--faint);margin-bottom:12px}
+.ps-dots i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--faint);margin-right:5px}
+.ps-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.ps-kpi{background:var(--pan2);border:1px solid var(--ol);border-radius:14px;padding:10px}
+.ps-kpi small{font-size:11px;color:var(--faint);display:block}.ps-kpi b{color:var(--hd);font-size:15px}
+.ps-bars{display:flex;align-items:flex-end;gap:9px;height:96px;padding:6px 4px;border-bottom:1px solid var(--bd)}
+.ps-bars i{flex:1;border-radius:7px 7px 0 0;background:linear-gradient(180deg,#ef4444,#7f1d1d);transform-origin:bottom;animation:psGrow 1.2s ease both}
+.ps-mrow{display:flex;justify-content:space-between;align-items:center;padding:9px 4px;border-bottom:1px dashed var(--bd);font-size:11px;color:var(--tx)}
+.ps-tag{font-size:11px;font-weight:800;padding:3px 9px;border-radius:99px;background:rgba(239,68,68,.16);color:var(--tagtx);border:1px solid rgba(239,68,68,.4)}
+.ps-tag.ps-ok{background:rgba(34,197,94,.12);color:var(--okc);border-color:rgba(34,197,94,.4)}
+.ps-float{position:absolute;right:-6px;bottom:-18px;background:var(--pan);border:1px solid rgba(239,68,68,.55);border-radius:14px;padding:10px 14px;font-size:11px;color:var(--hd);font-weight:700;box-shadow:0 14px 34px rgba(0,0,0,.6);animation:psFloat 5s ease-in-out infinite reverse}
+.ps-chips{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.ps-chip{padding:9px 16px;border-radius:99px;border:1px solid var(--ol);background:var(--pan);color:var(--hd);font-size:11px;font-weight:700;transition:.2s}
+.ps-chip:hover{border-color:#ef4444;background:rgba(239,68,68,.14);transform:translateY(-2px)}
+.ps-explore{display:grid;grid-template-columns:.9fr 1.1fr;gap:20px}
+.ps-ex-item{width:100%;text-align:left;background:var(--pan);border:1px solid var(--ol);border-radius:16px;padding:14px 16px;margin-bottom:10px;cursor:pointer;color:var(--hd);transition:.2s}
+.ps-ex-item small{display:block;color:var(--mut);font-size:11px;margin-top:3px;font-weight:500}
+.ps-ex-item.ps-on,.ps-ex-item:hover{border-color:#ef4444;background:rgba(239,68,68,.1)}
+.ps-banner{border-radius:24px;padding:36px;background:linear-gradient(135deg,#0A0A0B 0%,#3B0D0D 55%,#DC2626 150%);border:1px solid rgba(239,68,68,.35);display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+.ps-input{width:100%;background:var(--inp);border:1px solid var(--ol);border-radius:12px;padding:11px 13px;color:var(--hd);font-size:12px;outline:none;font-family:inherit}
+.ps-input:focus{border-color:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.18)}
+.ps-label{display:block;font-size:11px;font-weight:700;color:var(--tx);margin:12px 0 6px}
+.ps-acc{border:1px solid var(--ol);background:var(--pan);border-radius:16px;margin-bottom:12px;overflow:hidden}
+.ps-acc.ps-on{border-color:rgba(239,68,68,.6)}
+.ps-acc button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px;background:none;border:0;color:var(--hd);font-weight:800;font-size:13px;cursor:pointer;text-align:left}
+.ps-acc ol{margin:0;padding:0 22px 18px 40px;color:var(--mut);font-size:12px;line-height:1.7}
+.ps-price{font-size:32px;font-weight:800;color:var(--hd)}
+.ps-li{display:flex;gap:9px;font-size:11px;color:var(--tx);margin:8px 0}.ps-li::before{content:"✓";color:#ef4444;font-weight:800}
+.ps-foot{border-top:1px solid var(--bd);margin-top:50px;padding:34px 0 26px;font-size:11px}
+.ps-foot a,.ps-foot button{color:var(--mut);background:none;border:0;cursor:pointer;display:block;padding:3px 0;font-size:11px;text-decoration:none}
+.ps-foot a:hover,.ps-foot button:hover{color:#ef4444}
+.ps-page{animation:psIn .5s ease both}
+@keyframes psIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes psFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+@keyframes psGrow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@media(max-width:900px){.ps-hero,.ps-explore,.ps-grid2{grid-template-columns:1fr}.ps-grid3,.ps-grid4{grid-template-columns:1fr 1fr}.ps-tabs{order:3;width:100%}}
+@media(max-width:560px){.ps-grid3,.ps-grid4{grid-template-columns:1fr}}
+.ps-demo{display:grid;grid-template-columns:.9fr 1.1fr;gap:34px;align-items:center}
+.ps-badge{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:99px;border:1px solid rgba(239,68,68,.5);background:rgba(239,68,68,.1);color:var(--tagtx);font-size:11px;font-weight:800;letter-spacing:.1em}
+.ps-badge i{width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 10px #ef4444}
+.ps-form .ps-label em{float:right;font-style:normal;font-weight:600;font-size:11px;color:var(--faint)}
+.ps-fg{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.ps-hdr{padding:30px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;background:linear-gradient(120deg,var(--c1),var(--c2))}
+.ps-cbox{display:grid;grid-template-columns:1fr 1fr;gap:26px;border:1px solid var(--ol);border-radius:20px;padding:26px;margin-bottom:22px}
+.ps-info{display:block;padding:12px 16px;border:1px solid var(--ol);border-radius:14px;margin-bottom:12px;text-decoration:none;background:var(--pan);transition:.2s}
+.ps-info:hover{border-color:#ef4444;transform:translateX(4px)}
+.ps-info small{display:block;color:var(--faint);font-size:11px;font-weight:700}.ps-info b{color:var(--hd);font-size:13px}
+.ps-mini{border:1px solid var(--ol);border-radius:12px;padding:8px 12px}.ps-mini small{display:block;color:#ef4444;font-size:11px;font-weight:800}.ps-mini b{color:var(--hd);font-size:11px}
+.ps-about-hero{padding:46px 0 20px;position:relative}
+.ps-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:30px}
+.ps-stat{border:1px solid var(--ol);border-radius:18px;padding:18px;background:linear-gradient(135deg,var(--c1),var(--c2))}
+.ps-stat b{display:block;font-size:33px;font-weight:800;color:#ef4444;line-height:1}.ps-stat span{font-size:11px;color:var(--mut)}
+.ps-x::before{content:"✕"!important;color:var(--faint)!important}
+.ps-mod{padding:18px}.ps-mnum{font-size:11px;font-weight:800;color:#ef4444;letter-spacing:.1em}
+.ps-tl{display:grid;grid-template-columns:repeat(6,1fr);gap:14px;position:relative}
+.ps-tl::before{content:"";position:absolute;left:4%;right:4%;top:19px;height:2px;background:linear-gradient(90deg,transparent,#ef4444,transparent)}
+.ps-tl-i{position:relative;text-align:center}.ps-tl-i h3{color:var(--hd);font-size:12px;margin:12px 0 4px}.ps-tl-i p{color:var(--mut);font-size:11px;margin:0}
+.ps-tl-dot{width:40px;height:40px;margin:0 auto;border-radius:50%;display:grid;place-items:center;background:var(--pan);border:2px solid #ef4444;color:var(--hd);font-weight:800;box-shadow:0 0 18px rgba(239,68,68,.45);position:relative}
+.ps-ov{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.72);backdrop-filter:blur(6px);display:grid;place-items:center;padding:16px;animation:psIn .25s ease both}
+.ps-modal{width:100%;max-width:520px;background:var(--pan);border:1px solid rgba(239,68,68,.45);border-radius:20px;overflow:hidden;box-shadow:0 30px 90px rgba(0,0,0,.7)}
+.ps-mh{display:flex;justify-content:space-between;align-items:center;padding:18px 22px;background:linear-gradient(120deg,#0a0a0b,#2a0a0a);color:var(--hd);font-size:16px}
+.ps-mh button{background:var(--bd);border:0;color:var(--hd);width:34px;height:34px;border-radius:10px;cursor:pointer}
+.ps-mb{padding:16px}.ps-mbox{border:1px solid var(--ol);border-radius:14px;padding:16px;margin-bottom:12px;background:var(--inp);color:var(--mut);font-size:12px;line-height:1.55}
+.ps-mbox p{margin:0}
+.ps-bill{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--bd);font-size:11px}
+.ps-bill b{color:var(--hd)}
+@media(max-width:900px){.ps-demo,.ps-cbox{grid-template-columns:1fr}.ps-stats{grid-template-columns:1fr 1fr}.ps-tl{grid-template-columns:1fr 1fr}.ps-tl::before{display:none}}
+@media(max-width:560px){.ps-fg{grid-template-columns:1fr}}
+.ps-art{border-radius:16px;overflow:hidden;margin-bottom:6px}
+.ps-plans{align-items:stretch}
+.ps-plan{display:flex;flex-direction:column}
+.ps-plan h3{margin-top:12px}
+.ps-price{min-height:46px;display:flex;align-items:baseline;gap:4px}
+.ps-price-sm{font-size:22px;align-items:center}
+.ps-pdesc{margin:8px 0 14px;min-height:62px;font-size:13px}
+.ps-feat{flex:1}
+.ps-eg{font-size:12px;color:var(--mut);margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--pan);border:1px dashed var(--bd)}
+.ps-eg b{color:#ef4444}
+.ps-dash{stroke-dasharray:5 6;animation:psDash 1.4s linear infinite}
+@keyframes psDash{to{stroke-dashoffset:-22}}
+.ps-plan{padding:24px}
+.ps-phead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ps-pname{font-size:22px;margin:0!important;color:var(--hd)}
+.ps-pdesc{margin:10px 0 14px;min-height:64px;font-size:13px;line-height:1.55}
+.ps-pprice{display:flex;align-items:baseline;gap:6px;min-height:50px;padding-bottom:14px;border-bottom:1px solid var(--ol2);margin-bottom:14px}
+.ps-pprice small{font-size:13px;color:var(--faint);font-weight:600}
+.ps-pop{border-color:#ef4444!important;box-shadow:0 0 0 1px rgba(239,68,68,.35)}
+.ps-pbtn{width:100%;justify-content:center;gap:14px;margin-top:18px;padding:13px 16px;background:transparent}
+.ps-pbtn:hover{background:#dc2626;border-color:#dc2626;color:#fff}
+.ps-fgrid{display:grid;grid-template-columns:1.5fr 1fr 1fr 1.5fr;gap:28px}
+.ps-fgrid b{display:block;margin-bottom:8px;font-size:13px}
+.ps-fgrid p{color:var(--mut);font-size:13px}
+.ps-flegal{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:26px;padding-top:16px;border-top:1px solid var(--ol2);color:var(--faint);font-size:12px}
+.ps-model{display:flex;flex-direction:column}
+.ps-model h3{margin:12px 0 6px}
+.ps-mfacts{display:grid;gap:8px;margin:12px 0}
+.ps-mfacts small{display:block;color:var(--faint);font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.ps-mfacts span{color:var(--hd);font-size:12.5px;font-weight:600}
+.ps-model .ps-eg{margin-top:auto}
+@media(max-width:900px){.ps-fgrid{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.ps-fgrid{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){.ps-mock,.ps-float,.ps-bars i,.ps-page,.ps-dash{animation:none!important}}
+.ps-tblwrap{overflow-x:auto;border:1px solid var(--ol);border-radius:16px;max-width:920px;margin:0 auto;background:linear-gradient(135deg,var(--c1),var(--c2))}
+.ps-tbl{width:100%;border-collapse:collapse;font-size:13px;color:var(--tx)}
+.ps-tbl th{background:rgba(220,38,38,.2);color:var(--hd);text-align:left;padding:12px 16px;font-weight:800;font-size:12px;letter-spacing:.04em;white-space:nowrap}
+.ps-tbl td{padding:13px 16px;border-top:1px solid var(--ol2);white-space:nowrap}
+.ps-tbl td:first-child{color:var(--hd);font-weight:800}
+.ps-tbl tr.ps-hot td{background:rgba(220,38,38,.1)}
+.ps-tbl small{color:var(--faint);font-weight:600}
+`;
+
+const PS_PAGES = [
+  ["home", "Home"],
+  ["plans", "Plans"],
+  ["demo", "Free demo"],
+  ["about", "About us"],
+  ["contact", "Contact us"],
+  ["manual", "User manual"],
+];
+
+const PS_MODELS = [
+  "Plan A · Fixed percentage",
+  "Plan B · Flat amount per sale",
+  "Plan C · Slab / tier",
+  "Plan D · Target bonus",
+  "Plan E · Product mix",
+  "Plan F · Partner referral",
+  "Plan G · Multi-level split",
+];
+
+const PS_EXPLORE = [
+  {
+    t: "Commission Policies",
+    d: "Define a policy once. Every validated sale uses it automatically.",
+    rows: [["Plan A · Fixed 5%", "Active"], ["Plan C · Slab / tier", "Active"], ["Plan G · Multi-level split", "Draft"]],
+  },
+  {
+    t: "Commission Dashboard",
+    d: "Live totals, trends and leaderboards for every team and partner.",
+    rows: [["This month earned", "₹ 1,84,250"], ["Top performer", "Rahul · ₹ 42,800"], ["Pending approval", "12 statements"]],
+  },
+  {
+    t: "Disputes & Adjustments",
+    d: "Raise, resolve and adjust. Every change is recorded in the audit trail.",
+    rows: [["Dispute #1042 · Return", "Resolved"], ["Adjustment · Clawback", "Approved"], ["Dispute #1047 · Rate", "Open"]],
+  },
+  {
+    t: "Reports & Analytics",
+    d: "13 reports with filters and CSV, Excel and PDF export.",
+    rows: [["Commission by partner", "Export"], ["Payout reconciliation", "Export"], ["Policy performance", "Export"]],
+  },
+  {
+    t: "Full audit trail",
+    d: "See who approved what, and when. Statements lock once approved.",
+    rows: [["Statement locked", "Today 10:42"], ["Payout matched with bank", "Today 09:15"], ["Policy edited", "Yesterday"]],
+  },
+];
+
+const PS_MANUAL = [
+  ["Sign in and set up your organisation", [
+    "Open the manager portal and sign in with your manager e-mail and password.",
+    "Open Organisation Settings and add company details, brand logo and theme.",
+    "Invite employees and channel partners. They receive an invitation and create their own login.",
+  ]],
+  ["Create commission policies", [
+    "Open Commission Policies and choose one of the seven commission models.",
+    "Set rates, tiers, targets and the products or partners it applies to.",
+    "Save and activate the policy. New sales will use it automatically.",
+  ]],
+  ["Record and import sales", [
+    "Add a sale by hand, or use the CSV / Excel import wizard.",
+    "Each sale is validated before it earns commission.",
+    "Fix any rejected rows and import again.",
+  ]],
+  ["Calculate, correct and handle disputes", [
+    "The engine shows the formula behind every commission amount.",
+    "Raise a dispute or adjustment for returns, refunds or wrong rates.",
+    "Corrections are saved as adjustments. Nothing is overwritten.",
+  ]],
+  ["Approve, pay and reconcile", [
+    "Review statements and approve them. Approved statements are locked.",
+    "Record payouts and match them with the bank statement.",
+    "Employees and partners download their own statements.",
+  ]],
+  ["If something looks wrong", [
+    "Check the audit history to see what changed and who changed it.",
+    "Use Forgot Password if your login stops working.",
+    "Contact support from the Contact Us page and we will help you.",
+  ]],
+];
+
+const PS_ROLES = [
+  { t: "Manager", d: "Runs the workspace from the manager home page.", items: ["Set up commission policies and organisation settings.", "Watch dashboards, disputes and reports.", "Manage the subscription and billing.", "Invite employees and channel partners."] },
+  { t: "Admin & finance", d: "Keeps control of access, approvals and payouts.", items: ["Control access and review login activity.", "Approve statements and lock them.", "Reconcile payouts with the bank.", "Raise and resolve disputes and adjustments."] },
+  { t: "Employee", d: "Sees everything their role allows, edits only what is permitted.", items: ["See your own commission and statements.", "Edit only the sections you are allowed to.", "Raise a query from the Contact page.", "Download your own statements."] },
+  { t: "Partner", d: "A clear view of what you earned, and why.", items: ["See your own sales and commissions.", "Download statements and track payouts.", "See the formula behind every amount.", "Raise a query from the Contact page."] },
+];
+
+const PS_MODEL_INFO = [
+  { l: "A", t: "Fixed percentage", tag: "Most common", d: "A set percentage of the net eligible sale value, after discounts.", how: "Sale value × percentage", best: "Simple product or service sales", eg: "5% of ₹4,00,000 = ₹20,000" },
+  { l: "B", t: "Flat amount per sale", tag: "Per deal", d: "The same amount for every validated, closed deal, whatever its size.", how: "Number of deals × fixed amount", best: "High-volume deal closers", eg: "40 deals × ₹500 = ₹20,000" },
+  { l: "C", t: "Slab / tier", tag: "Marginal or attainment", d: "The rate changes as sales cross each slab, so growth is rewarded.", how: "Each slab of sales × its own rate", best: "Motivating teams to grow", eg: "3% on first ₹2L + 5% on next ₹2L = ₹16,000" },
+  { l: "D", t: "Target bonus", tag: "Incentive", d: "An extra reward paid when a sales target is reached in the period.", how: "Bonus released once the target is met", best: "Month-end and quarter-end pushes", eg: "Hit ₹10L target = ₹5,000 bonus" },
+  { l: "E", t: "Product mix", tag: "Per product", d: "Each product or SKU carries its own commission rate.", how: "Sales of each product × that product's rate", best: "Catalogues with different margins", eg: "₹1L of A at 3% + ₹1L of B at 5% = ₹8,000" },
+  { l: "F", t: "Partner referral", tag: "Channel", d: "A reward for business brought in through your referral partners.", how: "Referred sale value × referral rate", best: "Channel and reseller networks", eg: "2% of a ₹2L referred sale = ₹4,000" },
+  { l: "G", t: "Multi-level split", tag: "Team levels", d: "One commission shared across the levels of a team or partner chain.", how: "Total commission × each level's share", best: "Team leads, managers and sub-partners", eg: "₹20,000 split 60 / 30 / 10 = ₹12,000 / ₹6,000 / ₹2,000" },
+];
+
+const PS_FAQ = [
+  ["What is CommissionOS?", "A sales incentive operations platform. It calculates commissions from your policies, routes them through approval and payout, and keeps every adjusted amount traceable."],
+  ["Which commission models are supported?", "Seven: fixed percentage, flat amount per sale, slab or tier, target bonus, product mix, partner referral and multi-level split."],
+  ["Can I try it before paying?", "Yes. Request a free demo, or start on the free Starter plan. Paid plans are billed through Razorpay."],
+  ["Who can see my commission data?", "Access is role based. Managers and admins manage the workspace. Employees and partners see their own sales, statements and payouts."],
+  ["What happens when a sale is returned or a rate was wrong?", "Corrections are recorded as returns, reversals or adjustments. Nothing is overwritten, so the audit trail stays complete."],
+  ["How do I get help?", "Use the Contact us page to email, call or WhatsApp our team. Employees and partners can also send a query from inside their dashboard."],
+  ["Does it work for channel partners as well as employees?", "Yes. Employees and channel partners each get their own login. They see only their own sales, commissions, statements and payouts, and can send a query from their dashboard."],
+  ["Can I import my existing sales data?", "Yes. Use the 7-step CSV and Excel import wizard on the Growth plan and above. Each row is validated, so you can fix problems before they earn commission."],
+  ["How does billing and payment work?", "Starter is free. Paid plans are billed monthly or yearly through Razorpay, using UPI, Google Pay, cards or netbanking. GST is shown before you pay, and we email a one-time organisation registration link afterwards."],
+];
+
+// Related illustrations for the "A closer look" panel (pure SVG, themed with the page colours)
+function PsArt({ k }) {
+  const T = { fill: "var(--hd)" };
+  const M = { fill: "var(--mut)" };
+  const line = { stroke: "var(--bd)" };
+  const R = "#ef4444";
+  const svgProps = { viewBox: "0 0 560 330", width: "100%", role: "img", style: { display: "block", fontFamily: "inherit" } };
+  const Defs = ({ id }) => (
+    <defs>
+      <linearGradient id={`r${id}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#f87171" /><stop offset="1" stopColor="#b91c1c" /></linearGradient>
+      <linearGradient id={`c${id}`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" style={{ stopColor: "var(--c1)" }} /><stop offset="1" style={{ stopColor: "var(--c2)" }} /></linearGradient>
+      <linearGradient id={`a${id}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ef4444" stopOpacity=".5" /><stop offset="1" stopColor="#ef4444" stopOpacity="0" /></linearGradient>
+      <filter id={`b${id}`}><feGaussianBlur stdDeviation="16" /></filter>
+    </defs>
+  );
+  const card = (id, x, y, w, h, extra) => <rect x={x} y={y} width={w} height={h} rx="16" fill={`url(#c${id})`} stroke="var(--ol)" strokeWidth="1.2" {...extra} />;
+  const arts = [
+    // 0 · Commission Policies
+    <svg {...svgProps} aria-label="Commission policies applied to a sale">
+      <Defs id="0" />
+      <ellipse cx="460" cy="190" rx="90" ry="70" fill="#dc2626" opacity=".35" filter="url(#b0)" />
+      {[["5%", "Plan A", "Fixed percentage", 20], ["₹500", "Plan B", "Flat amount per sale", 124], ["C", "Plan C", "Slab / tier", 228]].map(([b, t, s, y]) => (
+        <g key={t}>
+          {card("0", 20, y, 310, 84)}
+          <circle cx="64" cy={y + 42} r="25" fill="url(#r0)" />
+          <text x="64" y={y + 47} textAnchor="middle" fontSize={b.length > 2 ? 13 : 15} fontWeight="800" fill="#fff">{b}</text>
+          <text x="104" y={y + 38} fontSize="14" fontWeight="800" style={T}>{t}</text>
+          <text x="104" y={y + 58} fontSize="11.5" style={M}>{s}</text>
+          <rect x="250" y={y + 30} width="60" height="24" rx="12" fill="rgba(34,197,94,.16)" stroke="rgba(34,197,94,.6)" />
+          <text x="280" y={y + 46} textAnchor="middle" fontSize="11" fontWeight="800" style={{ fill: "var(--okc)" }}>Active</text>
+          <path className="ps-dash" d={`M330 ${y + 42} C352 ${y + 42} 352 90 372 90`} fill="none" stroke={R} strokeWidth="2" />
+        </g>
+      ))}
+      {card("0", 372, 48, 170, 84)}
+      <circle cx="410" cy="90" r="20" fill="url(#r0)" />
+      <text x="410" y="96" textAnchor="middle" fontSize="16" fontWeight="800" fill="#fff">₹</text>
+      <text x="440" y="84" fontSize="11" style={M}>Validated sale</text>
+      <text x="440" y="106" fontSize="16" fontWeight="800" style={T}>₹4,00,000</text>
+      <path className="ps-dash" d="M457 132 V196" fill="none" stroke={R} strokeWidth="2" />
+      <path d="M450 190 L457 202 L464 190" fill="none" stroke={R} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="470" y="150" width="46" height="22" rx="11" fill="var(--pan2)" stroke={R} />
+      <text x="493" y="165" textAnchor="middle" fontSize="11" fontWeight="800" fill={R}>× 5%</text>
+      {card("0", 372, 208, 170, 96, { stroke: R, strokeWidth: 1.6 })}
+      <text x="457" y="238" textAnchor="middle" fontSize="11" style={M}>Commission earned</text>
+      <text x="457" y="276" textAnchor="middle" fontSize="28" fontWeight="800" fill={R}>₹20,000</text>
+    </svg>,
+    // 1 · Dashboard
+    <svg {...svgProps} aria-label="Commission dashboard">
+      <Defs id="1" />
+      {[["Earned", "₹1,84,250", "M0 18 L16 12 L32 15 L48 6 L64 9"], ["Approved", "38", "M0 16 L16 14 L32 9 L48 11 L64 4"], ["Paid", "₹1,12,000", "M0 17 L16 15 L32 16 L48 8 L64 6"]].map(([l, v, p], i) => (
+        <g key={l}>
+          {card("1", 20 + i * 186, 18, 170, 72)}
+          <text x={36 + i * 186} y="44" fontSize="11" style={M}>{l}</text>
+          <text x={36 + i * 186} y="72" fontSize="19" fontWeight="800" style={T}>{v}</text>
+          <path d={p} transform={`translate(${96 + i * 186} 20)`} fill="none" stroke={R} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      ))}
+      {card("1", 20, 106, 190, 206)}
+      <text x="36" y="132" fontSize="12" fontWeight="700" style={T}>Target reached</text>
+      <circle cx="115" cy="213" r="52" fill="none" strokeWidth="14" {...line} />
+      <circle cx="115" cy="213" r="52" fill="none" stroke="url(#r1)" strokeWidth="14" strokeLinecap="round" strokeDasharray="235 327" transform="rotate(-90 115 213)" />
+      <text x="115" y="220" textAnchor="middle" fontSize="22" fontWeight="800" style={T}>72%</text>
+      <text x="115" y="294" textAnchor="middle" fontSize="11" style={M}>of monthly target</text>
+      {card("1", 226, 106, 314, 206)}
+      <text x="244" y="132" fontSize="12" fontWeight="700" style={T}>Commission trend</text>
+      <path d="M246 288 C282 276 296 246 326 252 C356 258 368 222 398 216 C428 210 440 184 470 178 C494 174 510 158 522 154 L522 288 Z" fill="url(#a1)" />
+      <path d="M246 288 C282 276 296 246 326 252 C356 258 368 222 398 216 C428 210 440 184 470 178 C494 174 510 158 522 154" fill="none" stroke={R} strokeWidth="3.2" strokeLinecap="round" />
+      <line x1="470" y1="178" x2="470" y2="288" stroke={R} strokeDasharray="3 4" opacity=".6" />
+      <circle cx="470" cy="178" r="6" fill="var(--pan2)" stroke={R} strokeWidth="3" />
+      <rect x="418" y="128" width="104" height="36" rx="9" fill="var(--pan2)" stroke={R} />
+      <text x="432" y="143" fontSize="10" style={M}>Top performer</text>
+      <text x="432" y="158" fontSize="12" fontWeight="800" style={T}>Rahul · ₹42,800</text>
+    </svg>,
+    // 2 · Disputes & adjustments
+    <svg {...svgProps} aria-label="Dispute and adjustment flow">
+      <Defs id="2" />
+      <ellipse cx="190" cy="170" rx="120" ry="80" fill="#dc2626" opacity=".18" filter="url(#b2)" />
+      {card("2", 20, 18, 316, 294)}
+      <text x="40" y="52" fontSize="15" fontWeight="800" style={T}>Dispute #1042</text>
+      <rect x="250" y="34" width="70" height="26" rx="13" fill="rgba(220,38,38,.16)" stroke="rgba(220,38,38,.6)" />
+      <text x="285" y="51" textAnchor="middle" fontSize="11" fontWeight="800" style={{ fill: "var(--tagtx)" }}>Return</text>
+      <text x="40" y="82" fontSize="11.5" style={M}>Customer returned part of the order</text>
+      {[["Original commission", "₹5,000", 126], ["Reversal (partial refund)", "− ₹1,250", 168]].map(([l, v, y], i) => (
+        <g key={l}>
+          <text x="40" y={y} fontSize="12.5" style={M}>{l}</text>
+          <text x="316" y={y} textAnchor="end" fontSize="15" fontWeight="800" fill={i === 1 ? R : undefined} style={i === 1 ? undefined : T}>{v}</text>
+        </g>
+      ))}
+      <line x1="40" y1="190" x2="316" y2="190" {...line} />
+      <text x="40" y="222" fontSize="12.5" fontWeight="700" style={T}>Adjusted commission</text>
+      <text x="316" y="224" textAnchor="end" fontSize="24" fontWeight="800" style={T}>₹3,750</text>
+      <rect x="40" y="248" width="276" height="40" rx="12" fill="rgba(34,197,94,.12)" stroke="rgba(34,197,94,.5)" />
+      <text x="178" y="273" textAnchor="middle" fontSize="12.5" fontWeight="700" style={{ fill: "var(--okc)" }}>✓ Saved as an adjustment</text>
+      <line className="ps-dash" x1="394" y1="60" x2="394" y2="270" stroke={R} strokeWidth="2" />
+      {[["Raised", 60], ["Reviewed", 130], ["Adjusted", 200], ["Approved", 270]].map(([l, y], i) => (
+        <g key={l}>
+          <circle cx="394" cy={y} r="16" fill={i === 3 ? "url(#r2)" : "var(--pan2)"} stroke={R} strokeWidth="2.5" />
+          <text x="394" y={y + 5} textAnchor="middle" fontSize="13" fontWeight="800" fill={i === 3 ? "#fff" : R}>{i === 3 ? "✓" : i + 1}</text>
+          <text x="424" y={y + 5} fontSize="13.5" fontWeight="700" style={T}>{l}</text>
+        </g>
+      ))}
+    </svg>,
+    // 3 · Reports
+    <svg {...svgProps} aria-label="Reports and exports">
+      <Defs id="3" />
+      {card("3", 20, 18, 330, 294)}
+      <path d="M20 34 a16 16 0 0 1 16 -16 h298 a16 16 0 0 1 16 16 v22 h-330 z" fill="rgba(220,38,38,.18)" />
+      <text x="40" y="44" fontSize="13" fontWeight="800" style={T}>Commission by partner</text>
+      {[["Rahul S.", "₹42,800", "R"], ["Anita K.", "₹36,150", "A"], ["Vikram P.", "₹29,400", "V"], ["Meena R.", "₹22,900", "M"], ["Dev T.", "₹18,750", "D"]].map(([n, v, c], i) => (
+        <g key={n}>
+          <circle cx="54" cy={96 + i * 44} r="15" fill="url(#r3)" opacity={1 - i * 0.12} />
+          <text x="54" y={101 + i * 44} textAnchor="middle" fontSize="12" fontWeight="800" fill="#fff">{c}</text>
+          <text x="82" y={101 + i * 44} fontSize="13" fontWeight="600" style={T}>{n}</text>
+          <text x="332" y={101 + i * 44} textAnchor="end" fontSize="13" fontWeight="800" style={T}>{v}</text>
+          {i < 4 && <line x1="38" y1={118 + i * 44} x2="334" y2={118 + i * 44} stroke="var(--bd)" strokeDasharray="3 4" />}
+        </g>
+      ))}
+      {card("3", 370, 18, 170, 170)}
+      <circle cx="455" cy="92" r="46" fill="none" strokeWidth="20" {...line} />
+      <circle cx="455" cy="92" r="46" fill="none" stroke="url(#r3)" strokeWidth="20" strokeDasharray="128 289" transform="rotate(-90 455 92)" />
+      <circle cx="455" cy="92" r="46" fill="none" stroke="#7f1d1d" strokeWidth="20" strokeDasharray="76 289" strokeDashoffset="-128" transform="rotate(-90 455 92)" />
+      <text x="455" y="100" textAnchor="middle" fontSize="22" fontWeight="800" style={T}>13</text>
+      <text x="455" y="170" textAnchor="middle" fontSize="11" style={M}>reports available</text>
+      <text x="380" y="222" fontSize="11" style={M}>Export any report</text>
+      {["CSV", "Excel", "PDF"].map((t, i) => (
+        <g key={t}>
+          <rect x={370 + i * 58} y="234" width="52" height="34" rx="11" fill={i === 2 ? "url(#r3)" : "var(--pan2)"} stroke={R} />
+          <text x={396 + i * 58} y="256" textAnchor="middle" fontSize="12" fontWeight="800" fill={i === 2 ? "#fff" : undefined} style={i === 2 ? undefined : T}>{t}</text>
+        </g>
+      ))}
+    </svg>,
+    // 4 · Audit trail
+    <svg {...svgProps} aria-label="Audit trail">
+      <Defs id="4" />
+      <ellipse cx="450" cy="150" rx="80" ry="90" fill="#dc2626" opacity=".3" filter="url(#b4)" />
+      {card("4", 20, 18, 350, 294)}
+      <line className="ps-dash" x1="64" y1="66" x2="64" y2="264" stroke={R} strokeWidth="2" />
+      {[["Policy edited", "Yesterday · Manager", 66], ["Statement approved", "Today 10:42 · Admin", 132], ["Statement locked", "Today 10:42 · System", 198], ["Payout matched with bank", "Today 09:15 · Finance", 264]].map(([t, s, y], i) => (
+        <g key={t}>
+          <circle cx="64" cy={y} r="15" fill={i === 2 ? "url(#r4)" : "var(--pan2)"} stroke={R} strokeWidth="2.5" />
+          {i === 2 ? (
+            <g>
+              <rect x="58" y={y - 1} width="12" height="9" rx="2" fill="#fff" />
+              <path d={`M60 ${y - 1} v-3 a4 4 0 0 1 8 0 v3`} fill="none" stroke="#fff" strokeWidth="2" />
+            </g>
+          ) : (
+            <text x="64" y={y + 5} textAnchor="middle" fontSize="13" fontWeight="800" fill={R}>✓</text>
+          )}
+          <text x="94" y={y - 3} fontSize="13.5" fontWeight="700" style={T}>{t}</text>
+          <text x="94" y={y + 15} fontSize="11" style={M}>{s}</text>
+        </g>
+      ))}
+      <path d="M452 46 L520 72 V148 C520 196 492 224 452 240 C412 224 384 196 384 148 V72 Z" fill="rgba(220,38,38,.16)" stroke="url(#r4)" strokeWidth="4" />
+      <path d="M422 144 l22 22 l40 -46" fill="none" stroke={R} strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" />
+      <text x="452" y="278" textAnchor="middle" fontSize="12.5" fontWeight="800" style={T}>Every change traced</text>
+    </svg>,
+  ];
+  return <div className="ps-art">{arts[k] || arts[0]}</div>;
+}
+
+function PsCount({ to }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let raf;
+    const t0 = performance.now();
+    const tick = (t) => {
+      const p = Math.min(1, (t - t0) / 1400);
+      setN(Math.round(to * (1 - (1 - p) ** 3)));
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [to]);
+  return <>{n}</>;
+}
+
+function PublicSite({ onSignIn }) {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem("ps-theme") === "light" ? "light" : "dark";
+    } catch (e) {
+      return "dark";
+    }
+  });
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      localStorage.setItem("ps-theme", next);
+    } catch (e) {
+      /* ignore */
+    }
+  };
+  const [page, setPage] = useState("home");
+  const [exp, setExp] = useState(0);
+  const [yearly, setYearly] = useState(false);
+  const [open, setOpen] = useState(0);
+  const blankDemo = { org: "", legal: "", first: "", last: "", user: "", email: "", phone: "", orgEmail: "", orgPhone: "", site: "", city: "", state: "", tz: "India Standard Time (Asia/Kolkata)", cur: "INR — Indian Rupee" };
+  const [demo, setDemo] = useState(blankDemo);
+  const [sel, setSel] = useState(null);
+  const [payEmail, setPayEmail] = useState("");
+  const [payBusy, setPayBusy] = useState(false);
+  const [payMsg, setPayMsg] = useState(null);
+  const [role, setRole] = useState(0);
+  const [faq, setFaq] = useState(0);
+  const [demoMsg, setDemoMsg] = useState(null);
+  const [sending, setSending] = useState(false);
+  const go = (p) => {
+    setPage(p);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const price = (p) => {
+    const v = yearly ? p.annualMonthlyPrice : p.monthlyPrice;
+    if (v === null || v === undefined) return "Custom pricing";
+    return v === 0 ? "Free" : `₹${Number(v).toLocaleString("en-IN")}`;
+  };
+
+  const sendDemo = async (e) => {
+    e.preventDefault();
+    if (!demo.org.trim() || !demo.first.trim()) return setDemoMsg({ ok: false, t: "Please enter your organisation name and admin first name." });
+    if (!demo.user.trim()) return setDemoMsg({ ok: false, t: "Please choose a preferred username." });
+    if (!/^\S+@\S+\.\S+$/.test(demo.email)) return setDemoMsg({ ok: false, t: "Please enter a valid admin email address." });
+    if (demo.phone.replace(/\D/g, "").length < 10) return setDemoMsg({ ok: false, t: "Please enter a valid 10-digit phone number." });
+    setSending(true);
+    const fullName = `${demo.first} ${demo.last}`.trim();
+    const message = [
+      "Free demo request",
+      `Organisation: ${demo.org}`,
+      `Legal name: ${demo.legal || "-"}`,
+      `Admin: ${fullName}`,
+      `Preferred username: ${demo.user}`,
+      `Organisation email: ${demo.orgEmail || "-"}`,
+      `Organisation phone: ${demo.orgPhone || "-"}`,
+      `Website: ${demo.site || "-"}`,
+      `City / State: ${demo.city || "-"} / ${demo.state || "-"}`,
+      `Timezone: ${demo.tz}`,
+      `Currency: ${demo.cur}`,
+    ].join("\n");
+    try {
+      await api.post("/contact", { name: fullName, email: demo.email, phone: demo.phone, topic: "Free demo request", message });
+      setDemoMsg({ ok: true, t: "Thank you. Our team has received your request and will contact you soon." });
+      setDemo(blankDemo);
+    } catch (err) {
+      window.location.href = `mailto:${SUPPORT_CONTACT.email}?subject=${encodeURIComponent("Free demo request")}&body=${encodeURIComponent(`Phone: ${demo.phone}\nEmail: ${demo.email}\n${message}`)}`;
+      setDemoMsg({ ok: true, t: "Your mail app opened with the request. Press send to share it with our team." });
+    }
+    setSending(false);
+    return undefined;
+  };
+
+  const Hero = () => (
+    <section className="ps-hero">
+      <div>
+        <div className="ps-eyebrow">Sales incentive operations</div>
+        <h1 className="ps-h1">
+          Every commission, calculated and paid with <span className="ps-red">confidence.</span>
+        </h1>
+        <p className="ps-p">
+          CommissionOS calculates commissions from your policies, routes them through approval and payout, and keeps every adjusted amount traceable, from the first sale to the final bank reconciliation.
+        </p>
+        <div className="ps-row">
+          <button className="ps-btn ps-primary" onClick={() => go("plans")}>Explore plans →</button>
+          <button className="ps-btn" onClick={() => go("demo")}>Request a free demo</button>
+          <button className="ps-btn" onClick={onSignIn}>Sign in to CommissionOS</button>
+        </div>
+        <div className="ps-ticks"><span>Clear ownership</span><span>Full audit trail</span><span>Role-based access</span></div>
+      </div>
+      <div style={{ position: "relative" }}>
+        <div className="ps-mock">
+          <div className="ps-mock-top">
+            <span className="ps-dots"><i /><i /><i /></span>
+            <span>November statement</span>
+          </div>
+          <div className="ps-kpis">
+            <div className="ps-kpi"><small>Earned</small><b>₹1,84,250</b></div>
+            <div className="ps-kpi"><small>Approved</small><b>38</b></div>
+            <div className="ps-kpi"><small>Paid</small><b>₹1,12,000</b></div>
+          </div>
+          <div className="ps-bars">
+            {[38, 52, 44, 66, 58, 82, 96].map((h, i) => (
+              <i key={i} style={{ height: `${h}%`, animationDelay: `${i * 0.12}s` }} />
+            ))}
+          </div>
+          <div className="ps-mrow"><span>Rahul S. · Plan C Slab</span><span className="ps-tag ps-ok">Paid</span></div>
+          <div className="ps-mrow"><span>Anita K. · Plan A Fixed 5%</span><span className="ps-tag">Approval</span></div>
+          <div className="ps-mrow" style={{ borderBottom: 0 }}><span>Partner referral · Plan F</span><span className="ps-tag ps-ok">Locked</span></div>
+        </div>
+        <div className="ps-float">✓ Payout matched with bank</div>
+      </div>
+    </section>
+  );
+
+  const planGrid = () => (
+    <div className="ps-grid4 ps-plans">
+      {SAAS_PLANS.map((p) => {
+        const v = yearly ? p.annualMonthlyPrice : p.monthlyPrice;
+        const numeric = typeof v === "number";
+        return (
+          <div className={`ps-card ps-plan ${p.popular ? "ps-pop" : ""}`} key={p.id}>
+            <div className="ps-phead">
+              <h3 className="ps-pname">{p.name}</h3>
+              {p.badge && <span className="ps-tag">{p.badge}</span>}
+            </div>
+            <p className="ps-pdesc">{p.description}</p>
+            <div className="ps-pprice">
+              <span className={`ps-price ${numeric ? "" : "ps-price-sm"}`}>{price(p)}</span>
+              {numeric && v > 0 && <small>/ month</small>}
+            </div>
+            <div className="ps-feat">{(p.features || []).map((f) => <div className="ps-li" key={f}>{f}</div>)}</div>
+            <button
+              className="ps-btn ps-pbtn"
+              onClick={() => {
+                if (p.id === "enterprise") return go("contact");
+                setPayMsg(null);
+                setSel(p);
+                return undefined;
+              }}
+            >
+              {p.id === "enterprise" ? "Contact sales" : "Select plan"} <span>⟶</span>
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const Home = () => (
+    <div className="ps-page">
+      <div className="ps-wrap">
+        {Hero()}
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">The problem we solve</div>
+            <h2 className="ps-h2">Commission work should not run on guesswork.</h2>
+            <p className="ps-p">Most teams still calculate commission in spreadsheets. CommissionOS replaces that with one controlled flow.</p>
+          </div>
+          <div className="ps-grid4">
+            {[
+              ["Scattered spreadsheets", "One source of truth", "Policies, sales and statements live in one workspace."],
+              ["Disputes with no proof", "A formula behind every rupee", "Each amount shows its sale, its policy and its calculation."],
+              ["Returns that break numbers", "Corrections that stay clean", "Returns and clawbacks are recorded as adjustments, never overwritten."],
+              ["Late or wrong payouts", "Approved, locked, reconciled", "Statements are locked after approval and matched with the bank."],
+            ].map(([bad, good, d]) => (
+              <div className="ps-card" key={bad}>
+                <span className="ps-tag">{bad}</span>
+                <h3>{good}</h3>
+                <p>{d}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">Built around your work</div>
+            <h2 className="ps-h2">From first sale to confident payouts.</h2>
+            <p className="ps-p">Keep every number connected, so your team spends less time searching and more time moving work forward.</p>
+          </div>
+          <div className="ps-grid3">
+            {[
+              ["01", "Define once", "Create commission policies once and apply them automatically to every validated sale."],
+              ["02", "Calculate and correct", "See the formula behind each amount. Fixes are saved as adjustments, never overwritten."],
+              ["03", "Approve, pay, reconcile", "Statements are locked, payouts are matched with the bank, and the trail stays complete."],
+            ].map(([n, t, d]) => (
+              <div className="ps-card" key={n}><div className="ps-ico">{n}</div><h3>{t}</h3><p>{d}</p></div>
+            ))}
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">A closer look</div>
+            <h2 className="ps-h2">Tools for the work behind every payout.</h2>
+            <p className="ps-p">Choose a feature to see how CommissionOS helps your daily work.</p>
+          </div>
+          <div className="ps-explore">
+            <div>
+              {PS_EXPLORE.map((x, i) => (
+                <button key={x.t} className={`ps-ex-item ${exp === i ? "ps-on" : ""}`} onClick={() => setExp(i)}>
+                  <b>{x.t}</b><small>{x.d}</small>
+                </button>
+              ))}
+            </div>
+            <div className="ps-mock" style={{ animation: "none" }}>
+              <div className="ps-mock-top"><span className="ps-dots"><i /><i /><i /></span><span>{PS_EXPLORE[exp].t}</span></div>
+              <div className="ps-page" key={exp}><PsArt k={exp} /></div>
+            </div>
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">12 connected modules</div>
+            <h2 className="ps-h2">Everything between a sale and a payout.</h2>
+            <p className="ps-p">Each module hands its result to the next, so nothing is retyped and nothing gets lost.</p>
+          </div>
+          <div className="ps-chips">
+            {["Organisation Settings", "Employees & Partners", "Commission Policies", "Sales Transactions", "Commission Engine", "Returns & Reversals", "Commission Dashboard", "Commission Statements", "Approval Workflow", "Payouts & Reconciliation", "Disputes & Adjustments", "Reports & Analytics"].map((m, i) => (
+              <span className="ps-chip" key={m}><b className="ps-red">M{i + 1}</b>&nbsp; {m}</span>
+            ))}
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">How it works</div>
+            <h2 className="ps-h2">The journey of one commission.</h2>
+          </div>
+          <div className="ps-tl">
+            {[
+              ["Set up your team", "Add organisation details, employees and partners."],
+              ["Create policies", "Pick a model and set rates, tiers or targets."],
+              ["Record sales", "Each sale is validated before it earns commission."],
+              ["Calculate and correct", "The engine shows the formula. Fixes become adjustments."],
+              ["Approve", "Statements are reviewed and locked."],
+              ["Pay and reconcile", "Payouts are matched with the bank."],
+            ].map(([t, d], i) => (
+              <div className="ps-tl-i" key={t}><div className="ps-tl-dot">{i + 1}</div><h3>{t}</h3><p>{d}</p></div>
+            ))}
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">Built for every role</div>
+            <h2 className="ps-h2">Everyone sees exactly what they need.</h2>
+          </div>
+          <div className="ps-grid4">
+            {PS_ROLES.map((r) => (
+              <div className="ps-card" key={r.t}>
+                <h3 style={{ color: "#ef4444", marginTop: 0 }}>{r.t}</h3>
+                <p style={{ marginBottom: 8 }}>{r.d}</p>
+                {r.items.slice(0, 3).map((x) => <div className="ps-li" key={x}>{x}</div>)}
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">Subscription</div>
+            <h2 className="ps-h2">Simple plans. Start free.</h2>
+            <p className="ps-p">Billed monthly or yearly. Upgrade any time as your team grows.</p>
+            <div className="ps-row" style={{ justifyContent: "center" }}>
+              <button className={`ps-tab ${!yearly ? "ps-on" : ""}`} onClick={() => setYearly(false)}>Monthly</button>
+              <button className={`ps-tab ${yearly ? "ps-on" : ""}`} onClick={() => setYearly(true)}>Yearly</button>
+            </div>
+          </div>
+          {planGrid()}
+          <div className="ps-row" style={{ justifyContent: "center" }}>
+            <button className="ps-btn ps-primary" onClick={() => go("plans")}>See full plan details →</button>
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">Questions</div>
+            <h2 className="ps-h2">Frequently asked.</h2>
+          </div>
+          <div style={{ maxWidth: 820, margin: "0 auto" }}>
+            {PS_FAQ.map(([q, a], i) => (
+              <div className={`ps-acc ${faq === i ? "ps-on" : ""}`} key={q}>
+                <button onClick={() => setFaq(faq === i ? -1 : i)}><span>{q}</span><span className="ps-red">{faq === i ? "−" : "+"}</span></button>
+                {faq === i && <p style={{ padding: "0 18px 18px", fontSize: 13 }}>{a}</p>}
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="ps-sec">
+          <div className="ps-banner">
+            <div>
+              <div className="ps-eyebrow">Your team's next step starts here</div>
+              <h2 className="ps-h2" style={{ margin: "8px 0 0" }}>Make every commission easier to trust.</h2>
+            </div>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+              <button className="ps-btn ps-primary" onClick={() => go("plans")}>View plans →</button>
+              <button className="ps-btn" onClick={onSignIn}>Already have an account? Sign in</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+
+  const planCharge = (p) => {
+    const monthly = yearly ? p.annualMonthlyPrice : p.monthlyPrice;
+    if (monthly === null || monthly === undefined) return null;
+    const base = yearly ? monthly * 12 : monthly;
+    const gst = Math.round(base * 0.18 * 100) / 100;
+    return { monthly, base, gst, total: Math.round((base + gst) * 100) / 100 };
+  };
+  const inr = (n) => `₹${Number(n).toLocaleString("en-IN", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
+  const closePlan = () => {
+    setSel(null);
+    setPayMsg(null);
+    setPayBusy(false);
+  };
+
+  const sendRegistrationRequest = async (plan) => {
+    const message = `Starter plan sign-up request. Please send the one-time organisation registration link to ${payEmail}.`;
+    try {
+      await api.post("/contact", { name: payEmail.split("@")[0], email: payEmail, phone: "0000000000", topic: "Plan sign-up", message });
+    } catch (err) {
+      window.location.href = `mailto:${SUPPORT_CONTACT.email}?subject=${encodeURIComponent(`${plan.name} plan sign-up`)}&body=${encodeURIComponent(message)}`;
+    }
+    setPayMsg({ ok: true, t: `Request received. We will email a one-time organisation registration link to ${payEmail}.` });
+  };
+
+  const continueToPayment = async () => {
+    const plan = sel;
+    if (!/^\S+@\S+\.\S+$/.test(payEmail)) return setPayMsg({ ok: false, t: "Enter a valid email address for your registration link." });
+    const charge = planCharge(plan);
+    setPayMsg(null);
+    setPayBusy(true);
+    if (!charge || charge.base === 0) {
+      await sendRegistrationRequest(plan);
+      setPayBusy(false);
+      return undefined;
+    }
+    try {
+      await new Promise((resolve, reject) => {
+        if (window.Razorpay) return resolve(true);
+        const s = document.createElement("script");
+        s.src = "https://checkout.razorpay.com/v1/checkout.js";
+        s.onload = () => resolve(true);
+        s.onerror = () => reject(new Error("Could not load Razorpay. Check your internet connection and try again."));
+        document.body.appendChild(s);
+        return undefined;
+      });
+      let key = "";
+      try {
+        key = (import.meta.env && import.meta.env.VITE_RAZORPAY_KEY_ID) || "";
+      } catch (e) {
+        key = "";
+      }
+      const amount = Math.round(charge.total * 100);
+      let orderId;
+      try {
+        const o = await api.post("/public/razorpay/order", { planId: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail, amount });
+        orderId = o.orderId || o.order_id || o.id;
+        key = o.key || o.keyId || key;
+      } catch (e) {
+        orderId = undefined;
+      }
+      if (!key) throw new Error("Razorpay is not set up yet. Add VITE_RAZORPAY_KEY_ID in your Vercel environment variables.");
+      const rzp = new window.Razorpay({
+        key,
+        amount,
+        currency: "INR",
+        name: "CommissionOS",
+        description: `${plan.name} plan · ${yearly ? "Yearly" : "Monthly"}`,
+        ...(orderId ? { order_id: orderId } : {}),
+        prefill: { email: payEmail },
+        notes: { plan: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail },
+        theme: { color: "#ef4444" },
+        handler: async (r) => {
+          try {
+            await api.post("/public/razorpay/confirm", { ...r, planId: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail });
+          } catch (e) {
+            /* the payment is already captured by Razorpay; the confirm call only triggers the e-mail */
+          }
+          setPayMsg({ ok: true, t: `Payment successful. Payment ID: ${r.razorpay_payment_id}. We will email a one-time organisation registration link to ${payEmail}.` });
+          setPayBusy(false);
+        },
+        modal: { ondismiss: () => setPayBusy(false) },
+      });
+      rzp.on("payment.failed", (r) => {
+        setPayMsg({ ok: false, t: (r && r.error && r.error.description) || "Payment failed. Please try again." });
+        setPayBusy(false);
+      });
+      rzp.open();
+    } catch (err) {
+      setPayMsg({ ok: false, t: err.message || "Could not start the payment." });
+      setPayBusy(false);
+    }
+    return undefined;
+  };
+
+  const Plans = () => (
+    <div className="ps-page ps-wrap" style={{ paddingTop: 50 }}>
+      <div className="ps-center">
+        <div className="ps-eyebrow">Plans for every stage</div>
+        <h2 className="ps-h2">Choose a plan built for your team.</h2>
+        <p className="ps-p">Compare capacity, features and billing. Start free and upgrade as your users, sales and policies grow.</p>
+        <div className="ps-row" style={{ justifyContent: "center" }}>
+          <button className={`ps-tab ${!yearly ? "ps-on" : ""}`} onClick={() => setYearly(false)}>Monthly</button>
+          <button className={`ps-tab ${yearly ? "ps-on" : ""}`} onClick={() => setYearly(true)}>Yearly (save more)</button>
+        </div>
+      </div>
+      {planGrid()}
+    </div>
+  );
+
+  const setD = (k) => (e) => setDemo({ ...demo, [k]: e.target.value });
+  const Demo = () => (
+    <div className="ps-page ps-wrap" style={{ paddingTop: 40 }}>
+      <div className="ps-demo">
+        <div className="ps-demo-l">
+          <span className="ps-badge"><i /> FREE · NO PAYMENT REQUIRED</span>
+          <div className="ps-eyebrow" style={{ marginTop: 18 }}>Try CommissionOS</div>
+          <h2 className="ps-h1" style={{ fontSize: "clamp(32px,4.2vw,50px)" }}>See how your team can work in one clear space.</h2>
+          <p className="ps-p">Request a personal demo workspace. Our team will review your details and contact you to help activate it.</p>
+          {[
+            ["01", "Two staff accounts", "Invite up to two people from your team."],
+            ["02", "Sample policies and sales", "Try a commission policy with a small set of sales."],
+            ["03", "Statements and reports", "See statements, approvals and reports in action."],
+          ].map(([n, t, d]) => (
+            <div className="ps-card" key={n} style={{ marginTop: 12, padding: 14, display: "flex", gap: 14, alignItems: "center" }}>
+              <div className="ps-ico" style={{ width: 38, height: 38, fontSize: 11 }}>{n}</div>
+              <div><b style={{ color: "var(--hd)", fontSize: 12 }}>{t}</b><p style={{ fontSize: 11 }}>{d}</p></div>
+            </div>
+          ))}
+          <p style={{ marginTop: 16, fontSize: 11, color: "var(--faint)" }}>Demo access lasts 14 days after our team activates your workspace.</p>
+        </div>
+        <form className="ps-card ps-form" onSubmit={sendDemo} style={{ padding: 28 }}>
+          <div className="ps-eyebrow">Demo request</div>
+          <h3 style={{ marginTop: 6, fontSize: 21 }}>Your organisation details</h3>
+          <p style={{ fontSize: 11 }}>Share your work and contact information. We will take it from there.</p>
+          <label className="ps-label">Organisation name</label>
+          <input className="ps-input" value={demo.org} onChange={setD("org")} />
+          <label className="ps-label">Legal name <em>Optional</em></label>
+          <input className="ps-input" value={demo.legal} onChange={setD("legal")} />
+          <div className="ps-fg">
+            <div><label className="ps-label">Admin first name</label><input className="ps-input" value={demo.first} onChange={setD("first")} /></div>
+            <div><label className="ps-label">Admin last name <em>Optional</em></label><input className="ps-input" value={demo.last} onChange={setD("last")} /></div>
+            <div><label className="ps-label">Preferred username</label><input className="ps-input" value={demo.user} onChange={setD("user")} /></div>
+            <div><label className="ps-label">Admin email</label><input className="ps-input" type="email" value={demo.email} onChange={setD("email")} /></div>
+            <div><label className="ps-label">Your phone number</label><input className="ps-input" type="tel" value={demo.phone} onChange={setD("phone")} /></div>
+            <div><label className="ps-label">Organisation email <em>Optional</em></label><input className="ps-input" type="email" value={demo.orgEmail} onChange={setD("orgEmail")} /></div>
+            <div><label className="ps-label">Organisation phone <em>Optional</em></label><input className="ps-input" type="tel" value={demo.orgPhone} onChange={setD("orgPhone")} /></div>
+          </div>
+          <label className="ps-label">Organisation website <em>Optional</em></label>
+          <input className="ps-input" placeholder="https://example.com" value={demo.site} onChange={setD("site")} />
+          <div className="ps-fg">
+            <div><label className="ps-label">City <em>Optional</em></label><input className="ps-input" value={demo.city} onChange={setD("city")} /></div>
+            <div><label className="ps-label">State <em>Optional</em></label><input className="ps-input" value={demo.state} onChange={setD("state")} /></div>
+          </div>
+          <label className="ps-label">Timezone</label>
+          <select className="ps-input" value={demo.tz} onChange={setD("tz")}>
+            {["India Standard Time (Asia/Kolkata)", "Gulf Standard Time (Asia/Dubai)", "Singapore Time (Asia/Singapore)", "Greenwich Mean Time (Europe/London)", "Eastern Time (America/New_York)"].map((s) => <option key={s}>{s}</option>)}
+          </select>
+          <label className="ps-label">Currency</label>
+          <select className="ps-input" value={demo.cur} onChange={setD("cur")}>
+            {["INR — Indian Rupee", "USD — US Dollar", "AED — UAE Dirham", "EUR — Euro", "GBP — British Pound"].map((s) => <option key={s}>{s}</option>)}
+          </select>
+          {demoMsg && <p style={{ marginTop: 12, fontSize: 11, color: demoMsg.ok ? "var(--okc)" : "var(--errc)" }}>{demoMsg.t}</p>}
+          <button type="submit" disabled={sending} className="ps-btn ps-primary" style={{ marginTop: 18, width: "100%", justifyContent: "center", padding: 14 }}>
+            {sending ? "Sending…" : "Request my free demo ↗"}
+          </button>
+          <p style={{ marginTop: 10, fontSize: 11, color: "var(--faint)", textAlign: "center" }}>No payment details are collected. We will reach out to you by email or phone.</p>
+        </form>
+      </div>
+    </div>
+  );
+
+  const About = () => (
+    <div className="ps-page ps-wrap" style={{ paddingTop: 40 }}>
+      <section className="ps-about-hero">
+        <div className="ps-eyebrow">About CommissionOS</div>
+        <h1 className="ps-h1" style={{ maxWidth: 820 }}>Commission management, <span className="ps-red">finally clear.</span></h1>
+        <p className="ps-p" style={{ maxWidth: 720 }}>
+          CommissionOS is a sales incentive operations platform. It calculates commissions from your policies, routes them through approval and payout, and keeps every disputed or adjusted amount traceable, from the first sale to the final bank reconciliation. Sales teams and channel partners always know what they earned, and why.
+        </p>
+        <div className="ps-stats">
+          {[[7, "", "Commission models"], [12, "", "Connected modules"], [13, "", "Reports and exports"], [100, "%", "Traceable amounts"]].map(([n, s, l]) => (
+            <div className="ps-stat" key={l}><b><PsCount to={n} />{s}</b><span>{l}</span></div>
+          ))}
+        </div>
+      </section>
+
+
+      <section className="ps-sec">
+        <div className="ps-grid3">
+          {[
+            ["Our aim", ["Make every commission transparent, with each rupee traced back to a sale, a policy and a formula.", "Replace spreadsheets and manual follow-ups with one controlled workflow.", "Build trust between the company, its sales team and its channel partners."]],
+            ["Purpose", ["Define commission policies once and apply them automatically.", "Handle returns, disputes and adjustments without breaking the audit trail.", "Move statements through approval, payout and bank reconciliation in one flow."]],
+            ["Our promises", ["Accuracy: every commission follows the policy and shows its formula.", "Transparency: partners and employees see their own sales, statements and payouts.", "Control and support: approvals, role-based access and real people to help."]],
+          ].map(([t, items]) => (
+            <div className="ps-card" key={t}>
+              <h3 style={{ color: "#ef4444", marginTop: 0 }}>{t}</h3>
+              {items.map((x) => <div className="ps-li" key={x}>{x}</div>)}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="ps-sec">
+        <div className="ps-grid2" style={{ alignItems: "stretch" }}>
+          <div className="ps-card">
+            <div className="ps-eyebrow">Our story</div>
+            <h3 style={{ fontSize: 22 }}>Built to end commission guesswork.</h3>
+            <p style={{ marginBottom: 10 }}>Sales teams and channel partners often wait for statements that nobody can fully explain. Finance teams spend days rebuilding numbers from spreadsheets and chat threads.</p>
+            <p>CommissionOS was built to change that. Every commission starts with a sale, follows a policy, shows its formula, and ends in an approved, locked and paid statement.</p>
+          </div>
+          <div className="ps-card">
+            <div className="ps-eyebrow">What we believe</div>
+            {["People trust numbers they can check.", "A correction should add to the record, never erase it.", "Everyone should see exactly what their role needs, and no more.", "Good software is quiet. It does the work and keeps the proof."].map((x) => <div className="ps-li" key={x} style={{ fontSize: 14 }}>{x}</div>)}
+          </div>
+        </div>
+      </section>
+
+      <section className="ps-sec">
+        <div className="ps-center">
+          <div className="ps-eyebrow">How we build</div>
+          <h2 className="ps-h2">Four principles behind every screen.</h2>
+        </div>
+        <div className="ps-grid4">
+          {[
+            ["01", "Transparent by default", "Every amount links back to a sale, a policy and a formula."],
+            ["02", "Nothing is overwritten", "Returns, disputes and fixes are saved as new entries, so history stays intact."],
+            ["03", "Right access, right role", "Managers, admins, employees and partners each get their own view."],
+            ["04", "Made for Indian teams", "Amounts in rupees, UPI and Razorpay payments, and GST shown before you pay."],
+          ].map(([n, t, d]) => (
+            <div className="ps-card" key={n}><div className="ps-ico">{n}</div><h3 style={{ fontSize: 16 }}>{t}</h3><p style={{ fontSize: 13 }}>{d}</p></div>
+          ))}
+        </div>
+      </section>
+
+
+
+
+
+
+      <section className="ps-sec">
+        <div className="ps-grid2" style={{ alignItems: "stretch" }}>
+          <div className="ps-card">
+            <div className="ps-eyebrow">Why teams choose CommissionOS</div>
+            {["One source of truth instead of scattered spreadsheets and chat threads.", "Fewer disputes, because every payout comes with the formula and the sales behind it.", "Faster month-end: statements, approvals and payouts follow one tracked flow.", "Grows with you: start free, upgrade the plan as users, sales and policies increase."].map((x) => <div className="ps-li" key={x} style={{ fontSize: 12 }}>{x}</div>)}
+          </div>
+          <div className="ps-card">
+            <div className="ps-eyebrow">Behind the product</div>
+            <h3 style={{ fontSize: 19 }}>Alpha Auron Private Limited</h3>
+            <p>CommissionOS is built by Alpha Auron, a financial technology and artificial intelligence company based in Andhra Pradesh, India. We build workspaces that bring finance and sales teams onto one clear, connected flow.</p>
+            <div className="ps-row"><button className="ps-btn ps-primary" onClick={() => go("contact")}>Contact the team →</button></div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  );
+
+  const Contact = () => (
+    <div className="ps-page ps-wrap" style={{ paddingTop: 40 }}>
+      <div className="ps-card" style={{ padding: 32 }}>
+        <div className="ps-eyebrow">Contact CommissionOS</div>
+        <h2 className="ps-h2" style={{ fontSize: 30 }}>Connect with the team behind the product.</h2>
+        <p className="ps-p" style={{ maxWidth: 900, fontSize: 13 }}>
+          CommissionOS is a commission and incentive operations workspace from Alpha Auron Private Limited, a financial technology and artificial intelligence company. For product, partnership, or general enquiries, use the published Alpha Auron contact channels below.
+        </p>
+        <hr style={{ border: 0, borderTop: "1px solid rgba(255,255,255,.1)", margin: "22px 0" }} />
+        <div className="ps-cbox">
+          <div>
+            <div className="ps-eyebrow" style={{ letterSpacing: ".14em" }}>Alpha Auron Private Limited</div>
+            <h3 style={{ fontSize: 23, margin: "10px 0" }}>Contact details</h3>
+            <p style={{ fontSize: 12 }}>General enquiries and company information are available through these channels.</p>
+            <b style={{ display: "block", color: "var(--hd)", fontSize: 11, margin: "20px 0 6px" }}>Office address</b>
+            <p style={{ fontSize: 11 }}>28-39/6, First Floor, Punganur, 28th Block, Kothaindlu, Madanapalli Road, Chittoor, Andhra Pradesh, India.</p>
+            <div className="ps-row" style={{ marginTop: 16 }}>
+              {[["CIN", "U62099AP2026PTC124821"], ["GSTIN", "37ABFCA2197M1Z7"]].map(([k, v]) => (
+                <div className="ps-mini" key={k}><small>{k}</small><b>{v}</b></div>
+              ))}
+            </div>
+          </div>
+          <div>
+            {[
+              ["General enquiries", "contact@alphaauron.com", "mailto:contact@alphaauron.com"],
+              ["Founder & CEO · M Kishore Kumar Naik", "ceo@alphaauron.com", "mailto:ceo@alphaauron.com"],
+              ["Phone", "+91 63030 59843", "tel:+916303059843"],
+              ["Website", "alphaauron.com", "https://alphaauron.com"],
+              [`Customer support · ${SUPPORT_CONTACT.name}`, `${SUPPORT_CONTACT.email}  ·  ${SUPPORT_CONTACT.phoneDisplay}`, `mailto:${SUPPORT_CONTACT.email}`],
+            ].map(([k, v, h]) => (
+              <a className="ps-info" key={k} href={h} target={h.startsWith("http") ? "_blank" : undefined} rel="noreferrer">
+                <small>{k}</small><b>{v}</b>
+              </a>
+            ))}
+          </div>
+        </div>
+        <div className="ps-row">
+          <a className="ps-btn ps-primary" href="https://alphaauron.com" target="_blank" rel="noreferrer">Open Alpha Auron contact page ↗</a>
+          <a className="ps-btn" href={`https://wa.me/91${SUPPORT_CONTACT.phone}`} target="_blank" rel="noreferrer">WhatsApp support</a>
+        </div>
+      </div>
+    </div>
+  );
+
+  const Manual = () => (
+    <div className="ps-page ps-wrap" style={{ paddingTop: 50, maxWidth: 860 }}>
+      <div className="ps-center">
+        <div className="ps-eyebrow">Customer guide</div>
+        <h2 className="ps-h2">A practical guide to your workspace.</h2>
+        <p className="ps-p">Learn the main workflows for policies, sales, commissions, disputes, approvals and reports.</p>
+      </div>
+      {PS_MANUAL.map(([t, steps], i) => (
+        <div className={`ps-acc ${open === i ? "ps-on" : ""}`} key={t}>
+          <button onClick={() => setOpen(open === i ? -1 : i)}>
+            <span><span className="ps-red">{String(i + 1).padStart(2, "0")}</span>&nbsp;&nbsp;{t}</span><span className="ps-red">{open === i ? "−" : "+"}</span>
+          </button>
+          {open === i && <ol>{steps.map((s) => <li key={s}>{s}</li>)}</ol>}
+        </div>
+      ))}
+    </div>
+  );
+
+  const body = { home: Home, plans: Plans, demo: Demo, about: About, contact: Contact, manual: Manual }[page];
+
+  return (
+    <div className="ps-root" data-theme={theme}>
+      <style>{PS_CSS}</style>
+      <div className="ps-glow" style={{ width: 460, height: 460, background: "rgba(239,68,68,.18)", top: -140, left: -120 }} />
+      <div className="ps-glow" style={{ width: 520, height: 520, background: "rgba(185,28,28,.16)", top: 260, right: -200 }} />
+      <nav className="ps-nav">
+        <div className="ps-nav-in">
+          <button className="ps-logo" onClick={() => go("home")}><span className="ps-mark">C</span>CommissionOS</button>
+          <div className="ps-tabs">
+            {PS_PAGES.map(([k, l]) => (
+              <button key={k} className={`ps-tab ${page === k ? "ps-on" : ""}`} onClick={() => go(k)}>{l}</button>
+            ))}
+          </div>
+          <button className="ps-btn ps-primary ps-themebtn" onClick={onSignIn} aria-label="Profile / Sign in" title="Profile / Sign in"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" /></svg></button>
+          <button className="ps-btn ps-themebtn" onClick={toggleTheme} aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} title={theme === "dark" ? "Light mode" : "Dark mode"}>{theme === "dark" ? "☀" : "☾"}</button>
+        </div>
+      </nav>
+      {body()}
+      {sel && (() => {
+        const charge = planCharge(sel);
+        const free = !charge || charge.base === 0;
+        const done = payMsg && payMsg.ok && !free ? true : !!(payMsg && payMsg.ok);
+        return (
+          <div className="ps-ov" onClick={closePlan}>
+            <div className="ps-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="ps-mh">
+                <b>Continue with {sel.name}?</b>
+                <button onClick={closePlan} aria-label="Close">✕</button>
+              </div>
+              <div className="ps-mb">
+                <div className="ps-mbox">
+                  {free ? (
+                    <p>The {sel.name} plan is free. No payment is needed. After you submit, we will email a one-time organisation registration link.</p>
+                  ) : (
+                    <>
+                      <p>You will pay <b style={{ color: "var(--hd)" }}>{inr(charge.total)}</b> {yearly ? "for the year" : "per month"} using Razorpay (UPI, Google Pay, cards and netbanking). After payment, we will email a one-time organisation registration link.</p>
+                      <div className="ps-bill">
+                        <span>{sel.name} · {yearly ? "Yearly" : "Monthly"}</span><span>{inr(charge.base)}</span>
+                        <span>GST (18%)</span><span>{inr(charge.gst)}</span>
+                        <b>Total</b><b>{inr(charge.total)}</b>
+                      </div>
+                    </>
+                  )}
+                </div>
+                {!done && (
+                  <div className="ps-mbox">
+                    <label className="ps-label" style={{ marginTop: 0 }}>Email for your registration link</label>
+                    <input className="ps-input" type="email" value={payEmail} onChange={(e) => setPayEmail(e.target.value)} placeholder="you@company.com" />
+                    {payMsg && !payMsg.ok && <p style={{ marginTop: 10, fontSize: 11, color: "var(--errc)" }}>{payMsg.t}</p>}
+                    <div className="ps-row" style={{ justifyContent: "flex-end" }}>
+                      <button className="ps-btn" onClick={closePlan}>Cancel</button>
+                      <button className="ps-btn ps-primary" disabled={payBusy} onClick={continueToPayment}>
+                        {payBusy ? "Please wait…" : free ? "Send my registration link" : "Continue to payment"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {done && (
+                  <div className="ps-mbox">
+                    <p style={{ color: "var(--okc)" }}>{payMsg.t}</p>
+                    <div className="ps-row" style={{ justifyContent: "flex-end" }}>
+                      <button className="ps-btn ps-primary" onClick={closePlan}>Done</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+      <footer className="ps-wrap ps-foot">
+        <div className="ps-fgrid">
+          <div>
+            <button className="ps-logo" style={{ padding: 0 }} onClick={() => go("home")}><span className="ps-mark">C</span>CommissionOS</button>
+            <p style={{ margin: "12px 0 0", maxWidth: 300, lineHeight: 1.6 }}>Enterprise revenue and incentive cloud. Calculate, approve and pay every commission with a full audit trail.</p>
+            <p style={{ margin: "10px 0 0", color: "var(--faint)" }}>A product of Alpha Auron Private Limited.</p>
+          </div>
+          <div>
+            <b style={{ color: "var(--hd)" }}>Explore</b>
+            {PS_PAGES.map(([k, l]) => <button key={k} onClick={() => go(k)}>{l}</button>)}
+            <button onClick={onSignIn}>Sign in</button>
+          </div>
+          <div>
+            <b style={{ color: "var(--hd)" }}>Get started</b>
+            <button onClick={() => go("demo")}>Request a free demo</button>
+            <button onClick={() => go("plans")}>Plans and pricing</button>
+            <button onClick={() => go("manual")}>User manual</button>
+            <button onClick={() => go("contact")}>Talk to our team</button>
+          </div>
+          <div>
+            <b style={{ color: "var(--hd)" }}>Contact</b>
+            <a href={`mailto:${SUPPORT_CONTACT.email}`}>{SUPPORT_CONTACT.email}</a>
+            <a href="mailto:contact@alphaauron.com">contact@alphaauron.com</a>
+            <a href="tel:+916303059843">+91 63030 59843</a>
+            <a href="https://alphaauron.com" target="_blank" rel="noreferrer">alphaauron.com</a>
+            <p style={{ margin: "8px 0 0", lineHeight: 1.55 }}>{SUPPORT_CONTACT.hours}, {SUPPORT_CONTACT.days}</p>
+            <p style={{ margin: "8px 0 0", lineHeight: 1.55 }}>28-39/6, First Floor, Punganur, 28th Block, Kothaindlu, Madanapalli Road, Chittoor, Andhra Pradesh, India.</p>
+          </div>
+        </div>
+        <div className="ps-flegal">
+          <span>CIN U62099AP2026PTC124821 · GSTIN 37ABFCA2197M1Z7</span>
+          <span>© {new Date().getFullYear()} CommissionOS. Developed by Alpha Auron.</span>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
 function IntroSplash({ onSkip }) {
   const letters = "CommissionOS".split("");
   return (
@@ -3356,7 +4531,6 @@ function ModuleAbout({ org, setActiveModule }) {
     ["G", "Multi-level split"],
   ];
   const features = [
-    ["Commission Policies", "seven commission models to fit any sales structure.", ShieldCheck, "policies"],
     ["Commission Dashboard", "live totals, trends and leaderboards.", LayoutDashboard, "dashboard"],
     ["Disputes & Adjustments", "raise, resolve and adjust disputes with a full trail.", AlertTriangle, "disputes"],
     ["Reports & Analytics", "13 reports with filters and CSV / Excel / PDF export.", BarChart3, "reports"],
@@ -4203,6 +5377,22 @@ if (booting) return <SplashScreen text="Checking your session…" />;
 // opening animation (once per visit, only before sign-in)
 if (!session && !introDone)
   return <IntroSplash onSkip={() => setIntroDone(true)} />;
+
+// public home page when the address has no #portal (localhost:5179/). Its profile icon opens the Partner login.
+// localhost:5179/#manager opens the Manager login directly.
+if (!session && hash === "")
+  return (
+    <PublicSite
+      onSignIn={() => {
+        try {
+          window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#partner`);
+        } catch (err) {
+          /* ignore */
+        }
+        setHash("#partner");
+      }}
+    />
+  );
 
 // Not signed in -> login page
 if (!session) {
