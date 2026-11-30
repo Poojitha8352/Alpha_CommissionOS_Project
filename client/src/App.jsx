@@ -3008,6 +3008,36 @@ function PublicSite({ onSignIn }) {
   const [role, setRole] = useState(0);
   const [faq, setFaq] = useState(0);
   const [demoMsg, setDemoMsg] = useState(null);
+  // contact page form
+  const blankContact = { name: "", email: "", phone: "", topic: "General enquiry", message: "" };
+  const [cf, setCf] = useState(blankContact);
+  const [cfMsg, setCfMsg] = useState(null);
+  const [cfBusy, setCfBusy] = useState(false);
+  const setC = (k) => (e) => setCf((p) => ({ ...p, [k]: e.target.value }));
+  const sendContact = async (e) => {
+    e.preventDefault();
+    if (!cf.name.trim()) return setCfMsg({ ok: false, t: "Please enter your name." });
+    if (!/^\S+@\S+\.\S+$/.test(cf.email.trim())) return setCfMsg({ ok: false, t: "Please enter a valid email address." });
+    if (cf.phone.trim() && cf.phone.replace(/\D/g, "").length < 10) return setCfMsg({ ok: false, t: "Please enter a valid 10-digit phone number, or leave it empty." });
+    if (cf.message.trim().length < 10) return setCfMsg({ ok: false, t: "Please write your query (at least 10 characters)." });
+    setCfBusy(true);
+    setCfMsg(null);
+    try {
+      await api.post("/public/demo-request", {
+        name: cf.name.trim(),
+        email: cf.email.trim(),
+        phone: cf.phone.trim(),
+        topic: `Contact: ${cf.topic}`,
+        message: cf.message.trim(),
+      });
+      setCfMsg({ ok: true, t: "Thank you. Your message has been sent to our team. We will reply by email during office hours, and a confirmation is on its way to you." });
+      setCf(blankContact);
+    } catch (err) {
+      setCfMsg({ ok: false, t: (err && err.message) || "We could not send your message just now. Please try again in a moment." });
+    }
+    setCfBusy(false);
+    return undefined;
+  };
   const [sending, setSending] = useState(false);
   // company name, logo, product name and plan prices come from what the admin / manager saved (Organisation Settings, Edit Subscription)
   const [site, setSite] = useState(() => readBrandCache());
@@ -3664,7 +3694,31 @@ function PublicSite({ onSignIn }) {
             ))}
           </div>
         </div>
-        <div className="ps-row">
+        <hr style={{ border: 0, borderTop: "1px solid rgba(255,255,255,.1)", margin: "26px 0 8px" }} />
+        <form className="ps-form" onSubmit={sendContact} noValidate>
+          <div className="ps-eyebrow" style={{ letterSpacing: ".14em" }}>Send us a message</div>
+          <h3 style={{ fontSize: 23, margin: "10px 0 4px" }}>Have a question? Write to us.</h3>
+          <p style={{ fontSize: 12 }}>Fill in the form and our team will reply by email during office hours (9:30 AM – 6:30 PM, Monday to Friday).</p>
+          <div className="ps-fg">
+            <div><label className="ps-label">Your name</label><input className="ps-input" value={cf.name} onChange={setC("name")} autoComplete="name" /></div>
+            <div><label className="ps-label">Email</label><input className="ps-input" type="email" value={cf.email} onChange={setC("email")} autoComplete="email" /></div>
+            <div><label className="ps-label">Phone number <em>Optional</em></label><input className="ps-input" type="tel" value={cf.phone} onChange={setC("phone")} autoComplete="tel" /></div>
+            <div>
+              <label className="ps-label">Topic</label>
+              <select className="ps-input" value={cf.topic} onChange={setC("topic")}>
+                {["General enquiry", "Request a demo", "Plans and pricing", "Billing and invoices", "Technical support", "Partnership"].map((t) => <option key={t}>{t}</option>)}
+              </select>
+            </div>
+          </div>
+          <label className="ps-label">Your query</label>
+          <textarea className="ps-input" rows={5} placeholder="Tell us how we can help…" value={cf.message} onChange={setC("message")} style={{ resize: "vertical", minHeight: 120 }} />
+          {cfMsg && <p style={{ marginTop: 12, fontSize: 12, color: cfMsg.ok ? "var(--okc)" : "var(--errc)" }}>{cfMsg.t}</p>}
+          <button type="submit" disabled={cfBusy} className="ps-btn ps-primary" style={{ marginTop: 16, width: "100%", justifyContent: "center", padding: 14 }}>
+            {cfBusy ? "Sending…" : "Send message ↗"}
+          </button>
+          <p style={{ marginTop: 10, fontSize: 11, color: "var(--faint)", textAlign: "center" }}>We use your details only to reply to this message.</p>
+        </form>
+        <div className="ps-row" style={{ marginTop: 24 }}>
           <a className="ps-btn ps-primary" href="https://alphaauron.com" target="_blank" rel="noreferrer">Open Alpha Auron contact page ↗</a>
           <a className="ps-btn" href={`https://wa.me/91${SUPPORT_CONTACT.phone}`} target="_blank" rel="noreferrer">WhatsApp support</a>
         </div>
