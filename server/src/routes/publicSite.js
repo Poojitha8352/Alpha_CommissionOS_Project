@@ -5,11 +5,14 @@
 //
 // Mount it BEFORE any middleware that demands a login, next to your existing public router:
 //   app.use('/api/public', require('./routes/publicSite'));
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
 const wrap = require('../middleware/wrap');
 const { httpError } = require('../lib/errors');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { sendMail, mailError } = require('../lib/mailer');   // your existing mailer (Brevo API or SMTP)
 
 // where demo requests and invoice copies arrive (set SUPPORT_INBOX in server/.env to change)
@@ -60,19 +63,55 @@ async function readSetting(name) {
   return v && typeof v === 'object' ? v : null;
 }
 
-router.get('/site', wrap(async (req, res) => {
-  const org = (await readSetting('org')) || {};
-  res.set('Cache-Control', 'public, max-age=15');
-  res.json({
-    org: {
-      name: org.name || '',
-      productName: org.productName || '',
-      tagline: org.tagline || '',
-      logoDataUrl: org.logoDataUrl || '',
-      accentColor: org.accentColor || '',
-    },
-    planOverrides: org.planOverrides || {},
-  });
+// ---------- home-page copy of the branding + plan prices ----------
+// The admin / manager app publishes it with PUT /site every time they save (company name, logo, product name, tagline, plan prices).
+// It is a small JSON file, so it works whatever the settings table looks like.
+// Hosting with a temporary disk (Render free ...): set PUBLIC_SITE_FILE to a persistent path; the app also re-publishes it on every admin sign-in.
+const SNAP_FILE = process.env.PUBLIC_SITE_FILE || path.join(__dirname, '..', 'data', 'public-site.json');
+function readSnap() {
+  try { return JSON.parse(fs.readFileSync(SNAP_FILE, 'utf8')); } catch (err) { return null; }
+}
+function writeSnap(obj) {
+  fs.mkdirSync(path.dirname(SNAP_FILE), { recursive: true });
+  fs.writeFileSync(SNAP_FILE, JSON.stringify(obj));
+}
+const emptySite = { org: { name: '', productName: '', tagline: '', logoDataUrl: '', accentColor: '' }, planOverrides: {} };
+
+// the home page must never fail: on any problem it simply gets the defaults
+router.get('/site', async (req, res) => {
+  try {
+    let out = readSnap();
+    if (!out) {
+      const org = (await readSetting('org')) || {};
+      out = {
+        org: { name: org.name || '', productName: org.productName || '', tagline: org.tagline || '', logoDataUrl: org.logoDataUrl || '', accentColor: org.accentColor || '' },
+        planOverrides: org.planOverrides || {},
+      };
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(out);
+  } catch (err) {
+    console.error('[public/site]', err.message);
+    res.json(emptySite);
+  }
+});
+
+const siteSchema = z.object({
+  org: z.object({
+    name: z.string().trim().max(160).optional().default(''),
+    productName: z.string().trim().max(120).optional().default(''),
+    tagline: z.string().trim().max(200).optional().default(''),
+    logoDataUrl: z.string().max(4_500_000).optional().default('').refine((v) => !v || /^data:image\//.test(v), 'The logo must be an image.'),
+    accentColor: z.string().trim().max(20).optional().default(''),
+  }),
+  planOverrides: z.record(z.any()).optional().default({}),
+});
+
+// admin / manager only
+router.put('/site', requireAuth, requireAdmin, wrap(async (req, res) => {
+  const b = siteSchema.parse(req.body);
+  writeSnap(b);
+  res.json({ ok: true });
 }));
 
 // ---------- demo request -> support inbox (+ a confirmation to the visitor) ----------

@@ -147,18 +147,31 @@ import {
 
 // ============================================================================
 // UTILITY FUNCTIONS & INDIAN CURRENCY FORMATTER
+// ---- the request layer (./api) wipes the saved login whenever one request is refused (401/403), which sent the manager back to the
+// login page from Support Messaging / Subscription & Billing. Only our own sign-out code (tokenStore.clear(true)) may clear it now.
+try {
+  if (typeof window !== "undefined" && tokenStore && !tokenStore.__guarded) {
+    const realClear = tokenStore.clear.bind(tokenStore);
+    tokenStore.clear = (force) => {
+      if (force === true) return realClear();
+      console.warn("A request was refused by the server; the saved login was kept.");
+      return undefined;
+    };
+    tokenStore.__guarded = true;
+  }
+} catch (err) {
+  /* ignore */
+}
+
 // ============================================================================
 // ---- Manager portal (#manager) fixed login ----
 const MANAGER_EMAIL = "krish@alphaauron.com";
 const MANAGER_PASSWORD = "Krish@123";
 const MANAGER_NAME = "Krish";
-// modules the manager does not get (M2, M5, M6, M8, M9). M4 Sales Transactions and M10 Payouts & Reconciliation are included.
+// modules the manager does not get (M5 Commission Engine, M8 Commission Statements). Returns & Reversals is included.
 const MANAGER_HIDDEN_MODULES = [
-  "employees",
   "calculator",
-  "reversals",
   "statements",
-  "approvals",
 ];
 const isManagerEmail = (e) =>
   String(e || "").trim().toLowerCase() === MANAGER_EMAIL;
@@ -2023,11 +2036,18 @@ function ModuleMessages({ notify }) {
   const [q, setQ] = useState("");
   const [error, setError] = useState("");
   const load = useCallback(async () => {
+    // a refused inbox request must never log the manager out: show the reason on this page instead
+    // (the App keeps "ignore auth-expired" switched on for the whole time this page is open)
+    window.__ignoreAuthExpired = true;
     try {
       setRows(await api.get("/contact"));
       setError("");
     } catch (err) {
-      setError(err.message);
+      console.warn("Support Messages: the server refused GET /contact:", err);
+      setError(`${err.message || "Request refused"}. The server did not allow this login to read the inbox.`);
+    } finally {
+      // the request layer may have wiped the saved login: put it back
+      if (window.__lastGoodToken && !tokenStore.get()) tokenStore.set(window.__lastGoodToken);
     }
   }, []);
   useEffect(() => {
@@ -2130,6 +2150,185 @@ function ModuleMessages({ notify }) {
 // ============================================================================
 // PUBLIC WEBSITE shown before the Manager sign-in (Home, Plans, Free demo, About, Contact, User manual)
 // ============================================================================
+// ---- brand shown on the home page: kept in this browser too, so the logo is there even before / without the server ----
+const BRAND_KEY = "auron-commissionos:brand";
+const readBrandCache = () => {
+  try {
+    return JSON.parse(window.localStorage.getItem(BRAND_KEY) || "null");
+  } catch (e) {
+    return null;
+  }
+};
+const writeBrandCache = (snap) => {
+  try {
+    window.localStorage.setItem(BRAND_KEY, JSON.stringify(snap));
+  } catch (e) {
+    /* storage full or blocked: ignore */
+  }
+};
+const brandSnapshot = (o) => ({
+  org: {
+    name: (o && o.name) || "",
+    productName: (o && o.productName) || "",
+    tagline: (o && o.tagline) || "",
+    logoDataUrl: (o && o.logoDataUrl) || "",
+    accentColor: (o && o.accentColor) || "",
+  },
+  planOverrides: (o && o.planOverrides) || {},
+});
+// the product name shown in menus: a plain "CommissionOS" (or nothing) is shown as "Auron CommissionOS"
+const brandLabel = (o) => {
+  const n = String((o && o.productName) || "").trim();
+  return !n || n.toLowerCase() === "commissionos" ? "Auron CommissionOS" : n;
+};
+const hasBrand = (snap) => !!(snap && snap.org && (snap.org.productName || snap.org.name || snap.org.logoDataUrl));
+
+// the default Auron logo (used until the admin uploads their own logo in Organisation Settings)
+function AuronMark({ size = 36 }) {
+  return (
+    <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden="true" style={{ display: "block" }}>
+      <defs>
+        <linearGradient id="amg1" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f87171" />
+          <stop offset="0.55" stopColor="#dc2626" />
+          <stop offset="1" stopColor="#7f1d1d" />
+        </linearGradient>
+      </defs>
+      <rect width="48" height="48" rx="14" fill="url(#amg1)" />
+      <path d="M12.5 36 L24 10.5 L35.5 36" fill="none" stroke="#fff" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M17.2 27.5 H30.8" stroke="#fff" strokeWidth="3.6" strokeLinecap="round" />
+      <circle cx="36" cy="11.5" r="5.6" fill="#fbbf24" />
+      <text x="36" y="14.6" textAnchor="middle" fontSize="8.4" fontWeight="800" fill="#7c2d12">₹</text>
+    </svg>
+  );
+}
+
+// ---- the 7 commission models of the product specification (A-G): the policy library always holds one policy per model ----
+const STANDARD_POLICIES = [
+  { model: "A", name: "Fixed Percentage — 5%", description: "Eligible sales × 5%. Example: ₹1,00,000 × 5% = ₹5,000.", rate: 5 },
+  { model: "B", name: "Fixed Amount per Sale — ₹500", description: "Every eligible sale earns ₹500. Example: 10 sales × ₹500 = ₹5,000.", fixedAmount: 500 },
+  {
+    model: "C",
+    name: "Tier-Based Commission (Marginal Slabs)",
+    description: "Each portion of the monthly eligible sales earns its own rate: 2% up to ₹1,00,000, 4% up to ₹3,00,000, 6% above.",
+    tierMethod: "marginal",
+    slabs: [
+      { min: 0, max: 100000, rate: 2 },
+      { min: 100001, max: 300000, rate: 4 },
+      { min: 300001, max: 99999999, rate: 6 },
+    ],
+  },
+  { model: "D", name: "Target-Based Incentive — ₹5,00,000", description: "A bonus of ₹10,000 when the monthly target of ₹5,00,000 is achieved.", targetAmount: 500000, targetBonus: 10000 },
+  {
+    model: "E",
+    name: "Product-Based Commission",
+    description: "Different products earn different rates: Product A 3%, Product B 5%, Product C 8%.",
+    productRates: [
+      { product: "Product A", rate: 3 },
+      { product: "Product B", rate: 5 },
+      { product: "Product C", rate: 8 },
+    ],
+  },
+  { model: "F", name: "Referral Commission — 5%", description: "A partner or employee earns 5% on a qualifying referral sale.", referralRate: 5 },
+  {
+    model: "G",
+    name: "Multi-Level Commission (70 / 20 / 10)",
+    description: "A 10% pool is shared: Sales Representative 70%, Sales Manager 20%, Referral Partner 10%.",
+    rate: 10,
+    multiLevelSplits: [
+      { role: "Sales Representative", share: 70 },
+      { role: "Sales Manager", share: 20 },
+      { role: "Referral Partner", share: 10 },
+    ],
+  },
+];
+const STANDARD_MODEL_LABEL = {
+  A: "A. Fixed Percentage Commission",
+  B: "B. Fixed Amount Per Sale",
+  C: "C. Tier-Based Commission",
+  D: "D. Target-Based Incentives",
+  E: "E. Product-Based Commission",
+  F: "F. Referral Commission",
+  G: "G. Multi-Level Commission",
+};
+const buildStandardPolicy = (sp, id) => ({
+  rate: 5,
+  fixedAmount: 500,
+  tierMethod: "marginal",
+  targetAmount: 500000,
+  targetBonus: 10000,
+  referralRate: 5,
+  eligibleGroup: "Sales Team",
+  effectiveFrom: "2026-11-01",
+  effectiveTo: "2027-12-31",
+  reversalRule: "Proportional reversal on refund",
+  ...sp,
+  id,
+  modelLabel: STANDARD_MODEL_LABEL[sp.model],
+  status: "Active",
+  version: "v1.0",
+  versions: [
+    { version: "v1.0", date: new Date().toLocaleDateString("en-GB").replace(/\//g, "-"), author: "System", notes: `Standard ${STANDARD_MODEL_LABEL[sp.model]} (product specification)` },
+  ],
+});
+
+// an employee's / partner's own calculation, worked out from their validated transactions and the plan assigned to them
+function deriveOwnResults(emps, policies, transactions) {
+  const lcm = (v) => String(v || "").trim().toLowerCase();
+  return (emps || [])
+    .map((emp) => {
+      const policy = (policies || []).find((p) => p.id === emp.planId);
+      const txns = (transactions || []).filter(
+        (t) =>
+          (t.salespersonId === emp.id || lcm(t.salesperson) === lcm(emp.name) || lcm(t.referrer) === lcm(emp.name)) &&
+          (t.status === "Validated" || t.status === "Eligible"),
+      );
+      if (!policy || !txns.length) return null;
+      const perTxn = !(policy.model === "C" || policy.model === "D");
+      const rows = txns.map((t) => {
+        let r = { commission: 0, breakdown: "" };
+        if (perTxn) {
+          try {
+            r = computePolicyCommission(policy, t.eligibleBase, 1, t.product);
+          } catch (err) {
+            /* ignore */
+          }
+        }
+        return { t, r };
+      });
+      const base = txns.reduce((x, t) => x + (Number(t.eligibleBase) || 0), 0);
+      let total = 0;
+      let formula = "";
+      if (perTxn) {
+        total = rows.reduce((x, y) => x + y.r.commission, 0);
+        formula = ruleTextOf(policy);
+      } else {
+        const r = computePolicyCommission(policy, base, txns.length);
+        total = r.commission;
+        formula = r.breakdown;
+      }
+      return {
+        employeeId: emp.id,
+        employeeName: emp.name,
+        department: emp.department || "",
+        policyName: policy.name,
+        txnCount: txns.length,
+        eligibleSales: base,
+        calculatedCommission: total,
+        formulaSummary: formula,
+        txnDetails: rows.map(({ t, r }) => ({
+          txnId: t.id,
+          invoice: t.invoiceNumber,
+          product: t.product,
+          base: Number(t.eligibleBase) || 0,
+          formula: perTxn ? r.breakdown : `Part of the ${policy.model === "C" ? "tier" : "target"} calculation above`,
+          commission: perTxn ? r.commission : 0,
+        })),
+      };
+    })
+    .filter(Boolean);
+}
+
 const PS_CSS = `
 .ps-root{min-height:100vh;background:var(--bgfx);background-attachment:fixed;color:var(--tx);font-family:inherit;position:relative;overflow-x:hidden}
 .ps-root *{box-sizing:border-box}
@@ -2277,6 +2476,54 @@ const PS_CSS = `
 @media(max-width:900px){.ps-fgrid{grid-template-columns:1fr 1fr}}
 @media(max-width:560px){.ps-fgrid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.ps-mock,.ps-float,.ps-bars i,.ps-page,.ps-dash{animation:none!important}}
+/* ---- creative home page: progress bar, shimmer, tilt, flow, marquee, calculator, scroll reveal ---- */
+.ps-progress{position:fixed;left:0;right:0;top:0;height:3px;z-index:70;pointer-events:none}
+.ps-progress i{display:block;height:100%;width:100%;transform-origin:left;transform:scaleX(0);background:linear-gradient(90deg,#ef4444,#f59e0b,#ef4444)}
+.ps-red{background:linear-gradient(90deg,#ef4444,#f59e0b,#ef4444);background-size:220% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:psShine 4.5s linear infinite}
+@keyframes psShine{to{background-position:220% center}}
+.ps-mark{overflow:hidden}
+.ps-logo .ps-mark{box-shadow:0 0 24px rgba(239,68,68,.5);transition:transform .4s cubic-bezier(.2,.7,.2,1)}
+.ps-logo:hover .ps-mark{transform:rotate(-8deg) scale(1.08)}
+.ps-tilt{position:relative;transition:transform .18s ease-out;transform-style:preserve-3d;will-change:transform}
+.ps-tilt .ps-mock{position:relative}
+.ps-tilt .ps-mock::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(280px circle at var(--mx,50%) var(--my,0%),rgba(239,68,68,.24),transparent 62%)}
+.ps-coin{position:absolute;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:20px;color:#7c2d12;background:radial-gradient(circle at 30% 30%,#fde68a,#f59e0b);box-shadow:0 10px 28px rgba(245,158,11,.5);animation:psFloat 5s ease-in-out infinite;z-index:3}
+.ps-marquee{overflow:hidden;margin:6px 0 0;padding:14px 0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent);mask-image:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent)}
+.ps-marquee-in{display:flex;gap:12px;width:max-content;animation:psMarq 38s linear infinite}
+.ps-marquee:hover .ps-marquee-in{animation-play-state:paused}
+.ps-marquee-in span{padding:9px 18px;border-radius:99px;border:1px solid var(--ol);background:var(--pan);color:var(--hd);font-size:12px;font-weight:700;white-space:nowrap}
+.ps-marquee-in span::before{content:"◆ ";color:#ef4444;font-size:9px}
+@keyframes psMarq{to{transform:translateX(-50%)}}
+.ps-flow{position:relative;max-width:1000px;margin:0 auto}
+.ps-flow-line{position:absolute;left:10%;right:10%;top:22px;border-top:3px dashed rgba(239,68,68,.45)}
+.ps-flow-dot{position:absolute;top:14px;left:10%;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fde68a,#f59e0b);box-shadow:0 0 18px #f59e0b;animation:psTravel 5.5s ease-in-out infinite}
+@keyframes psTravel{0%{left:10%;opacity:0}8%{opacity:1}92%{opacity:1}100%{left:90%;opacity:0}}
+.ps-flow-nodes{position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.ps-flow-node{text-align:center;padding:0 4px}
+.ps-flow-node i{font-style:normal;width:46px;height:46px;margin:0 auto;border-radius:50%;display:grid;place-items:center;background:var(--pan);border:2px solid #ef4444;color:var(--hd);font-weight:800;box-shadow:0 0 20px rgba(239,68,68,.4);transition:.3s}
+.ps-flow-node:hover i{transform:scale(1.15);background:#dc2626;color:#fff}
+.ps-flow-node b{display:block;color:var(--hd);font-size:14px;margin-top:12px}
+.ps-flow-node small{display:block;color:var(--mut);font-size:11.5px;margin-top:3px}
+.ps-calc{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:stretch}
+.ps-calc-box{background:linear-gradient(135deg,var(--c1),var(--c2));border:1px solid var(--bd);border-radius:22px;padding:24px}
+.ps-calc label{display:block;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:8px}
+.ps-amt{font-size:30px;font-weight:800;color:var(--hd);letter-spacing:-.02em}
+.ps-range{width:100%;margin:10px 0 18px;accent-color:#dc2626}
+.ps-pills{display:flex;flex-wrap:wrap;gap:8px}
+.ps-pills button{padding:9px 14px;border-radius:99px;border:1px solid var(--ol);background:var(--pan);color:var(--hd);font-size:12px;font-weight:700;cursor:pointer;transition:.2s}
+.ps-pills button:hover{border-color:#ef4444}
+.ps-pills button.ps-on{background:#dc2626;border-color:#dc2626;color:#fff}
+.ps-result{font-size:44px;font-weight:800;color:#ef4444;line-height:1.05;letter-spacing:-.03em}
+.ps-steps{margin-top:14px}
+.ps-steps div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px dashed var(--bd);font-size:12.5px;color:var(--tx)}
+.ps-steps b{color:var(--hd)}
+.ps-meter{height:10px;border-radius:99px;background:var(--hov);overflow:hidden;margin-top:16px}
+.ps-meter i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#ef4444,#f59e0b);transition:width .5s cubic-bezier(.2,.7,.2,1)}
+.ps-js .ps-sec,.ps-js .ps-flow{opacity:0;transform:translateY(30px);transition:opacity .85s ease,transform .85s cubic-bezier(.2,.7,.2,1)}
+.ps-js .ps-sec.ps-in,.ps-js .ps-flow.ps-in{opacity:1;transform:none}
+@media(max-width:900px){.ps-calc{grid-template-columns:1fr}.ps-coin{display:none}}
+@media(max-width:700px){.ps-flow-line,.ps-flow-dot{display:none}.ps-flow-nodes{grid-template-columns:1fr;gap:18px}.ps-flow-node{display:grid;grid-template-columns:46px 1fr;gap:4px 14px;text-align:left;align-items:center}.ps-flow-node i{margin:0;grid-row:1/3}.ps-flow-node b{margin-top:0}.ps-result{font-size:36px}}
+@media(prefers-reduced-motion:reduce){.ps-red,.ps-marquee-in,.ps-flow-dot,.ps-coin{animation:none!important}.ps-js .ps-sec,.ps-js .ps-flow{opacity:1!important;transform:none!important}}
 .ps-tblwrap{overflow-x:auto;border:1px solid var(--ol);border-radius:16px;max-width:920px;margin:0 auto;background:linear-gradient(135deg,var(--c1),var(--c2))}
 .ps-tbl{width:100%;border-collapse:collapse;font-size:13px;color:var(--tx)}
 .ps-tbl th{background:rgba(220,38,38,.2);color:var(--hd);text-align:left;padding:12px 16px;font-weight:800;font-size:12px;letter-spacing:.04em;white-space:nowrap}
@@ -2284,6 +2531,41 @@ const PS_CSS = `
 .ps-tbl td:first-child{color:var(--hd);font-weight:800}
 .ps-tbl tr.ps-hot td{background:rgba(220,38,38,.1)}
 .ps-tbl small{color:var(--faint);font-weight:600}
+/* ---- mobile / tablet: menu button, brand text, spacing ---- */
+.ps-burger{display:none;width:42px;height:42px;padding:0;justify-content:center;align-items:center}
+.ps-co{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;border:1px solid var(--bd);font-size:11px;font-weight:700;color:var(--mut);white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.ps-bt{display:block;font-size:15px;font-weight:800;color:var(--hd)}
+.ps-bs{display:block;font-size:10px;font-weight:600;opacity:.72;letter-spacing:0}
+.ps-mnav{display:none}
+@media(max-width:900px){
+  .ps-nav-in{flex-wrap:nowrap;gap:8px;padding:10px 14px}
+  .ps-logo{min-width:0;flex:1 1 auto;padding:0}
+  .ps-logo>span:last-child{min-width:0;overflow:hidden}
+  .ps-bt,.ps-bs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ps-tabs{display:none!important}
+  .ps-co{display:none}
+  .ps-burger{display:inline-flex}
+  .ps-mnav.ps-open{display:flex;flex-direction:column;gap:8px;max-width:1180px;margin:0 auto;padding:4px 14px 16px}
+  .ps-mnav .ps-mco{font-size:11px;font-weight:700;color:var(--mut);padding:2px 4px 6px}
+  .ps-mnav button{width:100%;justify-content:flex-start;text-align:left;padding:14px 16px;border-radius:14px;border:1px solid var(--bd);background:var(--pan);color:var(--hd);font-size:14px;font-weight:700;cursor:pointer}
+  .ps-mnav button.ps-on{background:#dc2626;border-color:#dc2626;color:#fff}
+  .ps-wrap{padding:0 14px}
+  .ps-hero{padding:32px 0 20px;gap:26px}
+  .ps-sec{padding:34px 0}
+  .ps-float{display:none}
+  .ps-banner{padding:24px}
+  .ps-fgrid{gap:22px}
+}
+@media(max-width:560px){
+  .ps-row .ps-btn{width:100%;justify-content:center}
+  .ps-kpis{grid-template-columns:1fr 1fr}
+  .ps-tl{grid-template-columns:1fr}
+  .ps-stats{grid-template-columns:1fr 1fr}
+  .ps-bs{display:none}
+  .ps-cbox{padding:18px}
+  .ps-hdr{padding:20px}
+  .ps-flegal{flex-direction:column}
+}
 `;
 
 const PS_PAGES = [
@@ -2571,6 +2853,118 @@ function PsCount({ to }) {
   return <>{n}</>;
 }
 
+// live commission calculator (home page): drag the sale amount, pick a model, see the commission and the formula
+function PsCalc() {
+  const [amount, setAmount] = useState(250000);
+  const [model, setModel] = useState("slab");
+  const fmt = (n) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+  const models = {
+    fixed: {
+      label: "Fixed %",
+      run: (a) => ({ total: a * 0.05, lines: [["Sale amount", fmt(a)], ["Rate", "5%"], ["Commission", fmt(a * 0.05)]] }),
+    },
+    flat: {
+      label: "Flat per sale",
+      run: () => ({ total: 1500, lines: [["Sales counted", "1"], ["Flat amount per sale", "₹1,500"], ["Commission", "₹1,500"]] }),
+    },
+    slab: {
+      label: "Slab / tier",
+      run: (a) => {
+        const t1 = Math.min(a, 100000);
+        const t2 = Math.max(0, Math.min(a, 300000) - 100000);
+        const t3 = Math.max(0, a - 300000);
+        const total = t1 * 0.03 + t2 * 0.05 + t3 * 0.08;
+        return {
+          total,
+          lines: [
+            [`First ₹1,00,000 × 3%`, fmt(t1 * 0.03)],
+            [`Next ₹2,00,000 × 5%`, fmt(t2 * 0.05)],
+            [`Above ₹3,00,000 × 8%`, fmt(t3 * 0.08)],
+          ],
+        };
+      },
+    },
+    bonus: {
+      label: "Target bonus",
+      run: (a) => {
+        const base = a * 0.04;
+        const bonus = a >= 250000 ? 10000 : 0;
+        return { total: base + bonus, lines: [["Base 4%", fmt(base)], ["Bonus (target ₹2,50,000)", bonus ? fmt(bonus) : "Not reached"], ["Commission", fmt(base + bonus)]] };
+      },
+    },
+  };
+  const res = models[model].run(amount);
+  const rate = amount ? (res.total / amount) * 100 : 0;
+  const [shown, setShown] = useState(res.total);
+  useEffect(() => {
+    let raf = 0;
+    const from = shown;
+    const to = res.total;
+    const t0 = performance.now();
+    const tick = (t) => {
+      const p = Math.min(1, (t - t0) / 450);
+      setShown(from + (to - from) * (1 - Math.pow(1 - p, 3)));
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [res.total]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <section className="ps-sec">
+      <div className="ps-center">
+        <div className="ps-eyebrow">Try it live</div>
+        <h2 className="ps-h2">See a commission calculated in a second.</h2>
+        <p className="ps-p">Move the slider, switch the model, and watch the formula work. This is exactly how the engine shows every amount.</p>
+      </div>
+      <div className="ps-calc">
+        <div className="ps-calc-box">
+          <label>Sale amount</label>
+          <div className="ps-amt">{fmt(amount)}</div>
+          <input className="ps-range" type="range" min="10000" max="1000000" step="5000" value={amount} onChange={(e) => setAmount(Number(e.target.value))} aria-label="Sale amount" />
+          <label>Commission model</label>
+          <div className="ps-pills">
+            {Object.entries(models).map(([k, m]) => (
+              <button key={k} className={model === k ? "ps-on" : ""} onClick={() => setModel(k)}>{m.label}</button>
+            ))}
+          </div>
+          <p className="ps-p" style={{ marginTop: 16, fontSize: 12 }}>Four of the seven models are shown here. Fixed %, flat, slab, target bonus, product mix, partner referral and multi-level split are all built in.</p>
+        </div>
+        <div className="ps-calc-box">
+          <label>Commission earned</label>
+          <div className="ps-result">{fmt(shown)}</div>
+          <div className="ps-steps">
+            {res.lines.map(([l, v]) => (<div key={l}><span>{l}</span><b>{v}</b></div>))}
+          </div>
+          <div className="ps-meter"><i style={{ width: `${Math.min(100, rate * 6)}%` }} /></div>
+          <p className="ps-p" style={{ marginTop: 10, fontSize: 12 }}>Effective rate: <b style={{ color: "var(--hd)" }}>{rate.toFixed(2)}%</b> of the sale</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// animated flow: sale -> policy -> commission -> approval -> payout
+function PsFlow() {
+  const steps = [
+    ["Sale", "Recorded and validated"],
+    ["Policy", "The right rules applied"],
+    ["Commission", "Formula shown for every amount"],
+    ["Approval", "Statement checked and locked"],
+    ["Payout", "Matched with the bank"],
+  ];
+  return (
+    <div className="ps-flow">
+      <div className="ps-flow-line" />
+      <span className="ps-flow-dot" />
+      <div className="ps-flow-nodes">
+        {steps.map(([t, d], i) => (
+          <div key={t} className="ps-flow-node"><i>{i + 1}</i><b>{t}</b><small>{d}</small></div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PublicSite({ onSignIn }) {
   const [theme, setTheme] = useState(() => {
     try {
@@ -2589,6 +2983,19 @@ function PublicSite({ onSignIn }) {
     }
   };
   const [page, setPage] = useState("home");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const rootRef = useRef(null);
+  const progRef = useRef(null);
+  // scroll progress bar at the top
+  useEffect(() => {
+    const on = () => {
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      if (progRef.current) progRef.current.style.transform = `scaleX(${h > 0 ? Math.min(1, window.scrollY / h) : 0})`;
+    };
+    on();
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
   const [exp, setExp] = useState(0);
   const [yearly, setYearly] = useState(false);
   const [open, setOpen] = useState(0);
@@ -2603,38 +3010,63 @@ function PublicSite({ onSignIn }) {
   const [demoMsg, setDemoMsg] = useState(null);
   const [sending, setSending] = useState(false);
   // company name, logo, product name and plan prices come from what the admin / manager saved (Organisation Settings, Edit Subscription)
-  const [site, setSite] = useState(null);
+  const [site, setSite] = useState(() => readBrandCache());
   useEffect(() => {
     let on = true;
     const load = () =>
-      api.get("/public/site").then((d) => { if (on) setSite(d || null); }).catch(() => { /* keep the last values */ });
+      api.get("/public/site").then((d) => { if (!on || !d) return; if (hasBrand(d) || !readBrandCache()) { setSite(d); if (hasBrand(d)) writeBrandCache(d); } else { setSite((cur) => ({ ...(cur || {}), planOverrides: d.planOverrides || {} })); } }).catch(() => { /* keep the last values */ });
     load();
     const id = setInterval(load, 30000);
     return () => { on = false; clearInterval(id); };
   }, []);
   if (site && site.planOverrides) applyPlanOverrides(site.planOverrides);
   const brand = (site && site.org) || {};
-  const brandName = brand.productName || "CommissionOS";
+  const brandName = brandLabel(brand);
+  const brandTag = brand.tagline || "Enterprise Revenue & Incentive Cloud";
   const companyName = brand.name || "";
   const brandLogo = (
     <>
       {brand.logoDataUrl ? (
-        <span className="ps-mark" style={{ background: "none", boxShadow: "none", overflow: "hidden", padding: 0 }}>
+        <span className="ps-mark" style={{ background: "none", overflow: "hidden", padding: 0 }}>
           <img src={brand.logoDataUrl} alt={brandName} style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 12 }} />
         </span>
       ) : (
-        <span className="ps-mark" style={brand.accentColor ? { background: brand.accentColor } : undefined}>
-          {brandName.charAt(0).toUpperCase()}
+        <span className="ps-mark" style={{ background: "none", padding: 0 }}>
+          <AuronMark size={34} />
         </span>
       )}
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.15, textAlign: "left" }}>
-        <span>{brandName}</span>
-        {companyName && <small style={{ fontSize: 10, fontWeight: 600, opacity: 0.7, letterSpacing: 0 }}>{companyName}</small>}
+        <span className="ps-bt">{brandName}</span>
+        <small className="ps-bs">{brandTag}</small>
       </span>
     </>
   );
+  // sections rise into view as they are scrolled to
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") return undefined;
+    root.classList.add("ps-js");
+    const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("ps-in"); io.unobserve(e.target); } }), { threshold: 0.06 });
+    const t = setTimeout(() => root.querySelectorAll(".ps-sec,.ps-flow").forEach((el) => io.observe(el)), 60);
+    const safety = setTimeout(() => root.querySelectorAll(".ps-sec,.ps-flow").forEach((el) => el.classList.add("ps-in")), 4000);
+    return () => { clearTimeout(t); clearTimeout(safety); io.disconnect(); };
+  }, [page]);
+  // the hero dashboard tilts toward the pointer and lights up under it
+  const tilt = (e) => {
+    const el = e.currentTarget;
+    const r = el.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5;
+    const y = (e.clientY - r.top) / r.height - 0.5;
+    el.style.transform = `perspective(1000px) rotateY(${x * 9}deg) rotateX(${-y * 9}deg)`;
+    el.style.setProperty("--mx", `${(x + 0.5) * 100}%`);
+    el.style.setProperty("--my", `${(y + 0.5) * 100}%`);
+  };
+  const untilt = (e) => {
+    e.currentTarget.style.transform = "";
+  };
   const go = (p) => {
     setPage(p);
+    setMenuOpen(false);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const price = (p) => {
@@ -2692,7 +3124,10 @@ function PublicSite({ onSignIn }) {
         </div>
         <div className="ps-ticks"><span>Clear ownership</span><span>Full audit trail</span><span>Role-based access</span></div>
       </div>
-      <div style={{ position: "relative" }}>
+      <div className="ps-tilt" onMouseMove={tilt} onMouseLeave={untilt}>
+        <span className="ps-coin" style={{ top: -22, left: -14 }}>₹</span>
+        <span className="ps-coin" style={{ top: "42%", right: -22, width: 36, height: 36, fontSize: 16, animationDelay: "-2s" }}>₹</span>
+        <span className="ps-coin" style={{ bottom: 26, left: -20, width: 30, height: 30, fontSize: 13, animationDelay: "-3.5s" }}>₹</span>
         <div className="ps-mock">
           <div className="ps-mock-top">
             <span className="ps-dots"><i /><i /><i /></span>
@@ -2755,6 +3190,21 @@ function PublicSite({ onSignIn }) {
     <div className="ps-page">
       <div className="ps-wrap">
         {Hero()}
+        <div className="ps-marquee" aria-hidden="true">
+          <div className="ps-marquee-in">
+            {["Fixed percentage", "Flat amount", "Slab / tier", "Target bonus", "Product mix", "Partner referral", "Multi-level split", "Returns & reversals", "Disputes & adjustments", "Approval workflow", "Bank reconciliation", "13 reports",
+              "Fixed percentage", "Flat amount", "Slab / tier", "Target bonus", "Product mix", "Partner referral", "Multi-level split", "Returns & reversals", "Disputes & adjustments", "Approval workflow", "Bank reconciliation", "13 reports"].map((c, i) => (<span key={i}>{c}</span>))}
+          </div>
+        </div>
+        <section className="ps-sec">
+          <div className="ps-center">
+            <div className="ps-eyebrow">One connected flow</div>
+            <h2 className="ps-h2">From first sale to final payout, nothing gets lost.</h2>
+            <p className="ps-p">Every commission follows the same five steps, and each step is recorded.</p>
+          </div>
+          <PsFlow />
+        </section>
+        <PsCalc />
         <section className="ps-sec">
           <div className="ps-center">
             <div className="ps-eyebrow">The problem we solve</div>
@@ -3243,13 +3693,15 @@ function PublicSite({ onSignIn }) {
   const body = { home: Home, plans: Plans, demo: Demo, about: About, contact: Contact, manual: Manual }[page];
 
   return (
-    <div className="ps-root" data-theme={theme}>
+    <div className="ps-root" data-theme={theme} ref={rootRef}>
+      <div className="ps-progress"><i ref={progRef} /></div>
       <style>{PS_CSS}</style>
       <div className="ps-glow" style={{ width: 460, height: 460, background: "rgba(239,68,68,.18)", top: -140, left: -120 }} />
       <div className="ps-glow" style={{ width: 520, height: 520, background: "rgba(185,28,28,.16)", top: 260, right: -200 }} />
       <nav className="ps-nav">
         <div className="ps-nav-in">
           <button className="ps-logo" onClick={() => go("home")}>{brandLogo}</button>
+          {companyName && <span className="ps-co" title="Company">{companyName}</span>}
           <div className="ps-tabs">
             {PS_PAGES.map(([k, l]) => (
               <button key={k} className={`ps-tab ${page === k ? "ps-on" : ""}`} onClick={() => go(k)}>{l}</button>
@@ -3257,6 +3709,16 @@ function PublicSite({ onSignIn }) {
           </div>
           <button className="ps-btn ps-primary ps-themebtn" onClick={onSignIn} aria-label="Profile / Sign in" title="Profile / Sign in"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" /></svg></button>
           <button className="ps-btn ps-themebtn" onClick={toggleTheme} aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} title={theme === "dark" ? "Light mode" : "Dark mode"}>{theme === "dark" ? "☀" : "☾"}</button>
+          <button className="ps-btn ps-themebtn ps-burger" onClick={() => setMenuOpen((v) => !v)} aria-label={menuOpen ? "Close menu" : "Open menu"} aria-expanded={menuOpen}>
+            {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
+        <div className={`ps-mnav ${menuOpen ? "ps-open" : ""}`}>
+          {companyName && <div className="ps-mco">{companyName} · {brandTag}</div>}
+          {PS_PAGES.map(([k, l]) => (
+            <button key={k} className={page === k ? "ps-on" : ""} onClick={() => go(k)}>{l}</button>
+          ))}
+          <button className="ps-on" onClick={() => { setMenuOpen(false); onSignIn(); }}>Sign in</button>
         </div>
       </nav>
       {body()}
@@ -4700,7 +5162,7 @@ function ModuleAbout({ org, setActiveModule }) {
             About
           </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold mt-1">
-            {org?.productName || "Auron CommissionOS"}
+            {brandLabel(org)}
           </h2>
           <p className="text-base font-semibold text-amber-200 mt-2">
             Every commission, calculated and paid with confidence.
@@ -4792,6 +5254,27 @@ function ModuleAbout({ org, setActiveModule }) {
           "Faster month-end: statements, approvals and payouts follow one tracked flow.",
           "Grows with you: start free, upgrade the plan as users, sales and policies increase.",
         ])}
+      </Card>
+
+      <Card title="Workspace Administration" icon={Sliders}>
+        <div className="grid sm:grid-cols-3 gap-3">
+          {[
+            ["messages", "Support Messaging", "Read the queries sent from Contact Us.", MessageSquare],
+            ["billing", "Subscription & Billing", "Edit the plan, billing cycle, price and access.", CreditCard],
+            ["contact", "Contact Us", "Edit the contact details users see.", Phone],
+          ].map(([id, t, d, Ico]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveModule(id)}
+              className="text-left p-4 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 transition"
+            >
+              <Ico className="w-5 h-5 text-blue-600 mb-2" />
+              <div className="text-sm font-bold text-slate-900">{t}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{d}</div>
+            </button>
+          ))}
+        </div>
       </Card>
 
       <div className="flex flex-wrap gap-3">
@@ -5213,7 +5696,7 @@ export default function App() {
       loadWorkspace();
     })
     .catch(() => {
-      tokenStore.clear();
+      tokenStore.clear(true);
       setSession(null);
     })
     .finally(() => setBooting(false));
@@ -5224,20 +5707,81 @@ useEffect(() => {
   if (session && tokenStore.get()) loadWorkspace();
 }, [session, loadWorkspace]);
 
+// admin / manager: whatever is saved (company name, logo, product name, tagline, plan prices) is published to the home page
+// and picked up by the employee and partner portals
+const orgRef = useRef(org);
+orgRef.current = org;
+const brandSig = JSON.stringify(brandSnapshot(org));
+useEffect(() => {
+  if (!session || session.role !== "admin" || !dataReady) return undefined;
+  const snap = JSON.parse(brandSig);
+  writeBrandCache(snap);
+  const t = setTimeout(() => {
+    api.put("/public/site", snap).catch(() => { /* the server copy is refreshed on the next save */ });
+  }, 900);
+  return () => clearTimeout(t);
+}, [brandSig, session, dataReady]);
+
+// the policy library always holds one policy for each of the 7 models of the product specification (A-G); missing ones are added once
+// (employees and partners read the same policies, so they see all 7 too)
+const policiesSeeded = useRef(false);
+useEffect(() => {
+  if (!session || session.role !== "admin" || !dataReady || policiesSeeded.current) return;
+  policiesSeeded.current = true;
+  const have = new Set((policies || []).map((p) => p.model));
+  const missing = STANDARD_POLICIES.filter((sp) => !have.has(sp.model));
+  if (!missing.length) return;
+  const nums = (policies || []).map((p) => parseInt(String(p.id).replace(/\D/g, ""), 10) || 0);
+  let n = Math.max(0, ...nums);
+  setPolicies((prev) => [
+    ...prev,
+    ...missing.map((sp) => {
+      n += 1;
+      return buildStandardPolicy(sp, `POL${String(n).padStart(3, "0")}`);
+    }),
+  ]);
+}, [session, dataReady, policies]); // eslint-disable-line react-hooks/exhaustive-deps
+
 // employees and partners are read-only: keep their workspace in step with what the admin / manager change
 // (company name, logo, product name, plans, policies ...) every 30 seconds and when the tab is shown again
 useEffect(() => {
   if (!session || session.role === "admin" || !tokenStore.get()) return undefined;
-  const tick = () => {
-    if (!document.hidden) loadWorkspace();
+  const tick = async () => {
+    if (document.hidden) return;
+    try {
+      await loadWorkspace();
+    } catch (e) {
+      /* try again next time */
+    }
+    try {
+      const snap = await api.get("/public/site");
+      if (!hasBrand(snap)) return;
+      writeBrandCache(snap);
+      const o = snap.org;
+      const cur = orgRef.current || {};
+      hydrateOrg({
+        ...cur,
+        ...(o.name ? { name: o.name } : {}),
+        ...(o.productName ? { productName: o.productName } : {}),
+        ...(o.tagline ? { tagline: o.tagline } : {}),
+        ...(o.logoDataUrl ? { logoDataUrl: o.logoDataUrl } : {}),
+        ...(o.accentColor ? { accentColor: o.accentColor } : {}),
+        planOverrides: snap.planOverrides || cur.planOverrides,
+      });
+    } catch (e) {
+      /* the home-page copy is optional */
+    }
   };
+  const first = setTimeout(tick, 1500);
   const id = setInterval(tick, 30000);
-  document.addEventListener("visibilitychange", tick);
+  const onVis = () => tick();
+  document.addEventListener("visibilitychange", onVis);
   return () => {
+    clearTimeout(first);
     clearInterval(id);
-    document.removeEventListener("visibilitychange", tick);
+    document.removeEventListener("visibilitychange", onVis);
   };
-}, [session, loadWorkspace]);
+}, [session, loadWorkspace]); // eslint-disable-line react-hooks/exhaustive-deps
 
 // after sign-in the address shows the portal the person belongs to (#admin / #employee / plain for users)
 useEffect(() => {
@@ -5298,6 +5842,34 @@ useEffect(() => {
   return () => window.removeEventListener("view-only-blocked", onBlocked);
 }, []);
 
+// Manager: Subscription & Billing and Contact Us must never send the manager back to the login page.
+// A refused request on these pages is ignored (the saved login is kept), exactly like Support Messaging.
+useEffect(() => {
+  if (!isManager) return undefined;
+  const guarded =
+    activeModule === "billing" || activeModule === "contact" || activeModule === "messages";
+  if (!guarded) return undefined;
+  window.__ignoreAuthExpired = true;
+  window.__managerGuardActive = true;
+  const restore = () => {
+    try {
+      if (window.__lastGoodToken && !tokenStore.get()) tokenStore.set(window.__lastGoodToken);
+    } catch (err) {
+      /* ignore */
+    }
+  };
+  window.addEventListener("auth-expired", restore);
+  return () => {
+    window.removeEventListener("auth-expired", restore);
+    // do not reset right away: a request still in flight may be refused after the page is left
+    window.__managerGuardActive = false;
+    setTimeout(() => {
+      if (!window.__managerGuardActive) window.__ignoreAuthExpired = false;
+      restore();
+    }, 1500);
+  };
+}, [isManager, activeModule]);
+
 // Authentication Handlers (the server checks passwords, roles and portals)
 const applySession = (res) => {
   tokenStore.set(res.token);
@@ -5307,7 +5879,7 @@ const applySession = (res) => {
     res.user.role === "employee"
       ? "myprofile"
       : isManagerEmail(res.user.email)
-        ? "about"
+        ? "org"
         : "dashboard",
   );
   setMobileMenuOpen(false);
@@ -5332,7 +5904,7 @@ const googleSignIn = (payload) => authCall("/auth/google", payload);
 
 // manager header "Login" symbol -> leaves the manager workspace and opens the Partner login page
 const goToPartnerLogin = () => {
-  tokenStore.clear();
+  tokenStore.clear(true);
   setSession(null);
   setDataReady(false);
   setMobileMenuOpen(false);
@@ -5345,7 +5917,7 @@ const goToPartnerLogin = () => {
 };
 
 const handleSignOut = () => {
-  tokenStore.clear();
+  tokenStore.clear(true);
   setSession(null);
   setDataReady(false);
   setMobileMenuOpen(false);
@@ -5370,11 +5942,34 @@ const handleInviteAccepted = async (fullName, password) => {
   }
 };
 
+// remember the last token that worked (used to recover when one request is refused)
+useEffect(() => {
+  const t = tokenStore.get();
+  if (session && t) window.__lastGoodToken = t;
+  if (!session) window.__lastGoodToken = null;
+}, [session]);
+
 // server rejected the saved token / a background save failed -> recover
 useEffect(() => {
   const onExpired = () => {
-    tokenStore.clear();
-    setSession(null);
+    // one refused request (e.g. a page the server does not allow) must not send everyone back to the login page:
+    // only leave when the saved token is really dead
+    console.warn("auth-expired received");
+    if (window.__ignoreAuthExpired) return;
+    if (window.__authChecking) return;
+    window.__authChecking = true;
+    // the request layer may already have wiped the token: put the last good one back, then ask the server
+    if (window.__lastGoodToken) tokenStore.set(window.__lastGoodToken);
+    api
+      .get("/auth/me")
+      .then(() => {
+        window.__authChecking = false;
+      })
+      .catch(() => {
+        window.__authChecking = false;
+        tokenStore.clear(true);
+        setSession(null);
+      });
   };
   const onSyncError = (e) => {
     setToast({
@@ -5580,22 +6175,7 @@ const coreItems = [
     !(isManager && MANAGER_HIDDEN_MODULES.includes(i.id)),
 );
 
-const navGroups = [
-  ...(isManager
-    ? [
-      {
-        title: "Manager Home",
-        items: [
-          {
-            id: "about",
-            label: "About CommissionOS",
-            badge: "Home",
-            icon: Info,
-          },
-        ],
-      },
-    ]
-    : []),
+const navGroupsBase = [
   ...(isEmployee
     ? [
       {
@@ -5667,7 +6247,7 @@ const navGroups = [
         ? [
           {
             id: "contact",
-            label: "Contact Us — Any Query?",
+            label: isManager ? "Contact Us" : "Contact Us — Any Query?",
             badge: "Help",
             icon: Phone,
           },
@@ -5676,6 +6256,9 @@ const navGroups = [
     ],
   },
 ].filter((g) => g.items.length > 0);
+
+// manager sees the same menu as the admin: Core Incentive Operations first, Workspace Administration below it
+const navGroups = navGroupsBase;
 
 const allNavItems = navGroups.flatMap((g) => g.items);
 
@@ -5709,7 +6292,7 @@ const current = allNavItems.some((n) => n.id === activeModule) || activeModule =
   : isEmployee
     ? "myprofile"
     : isManager
-      ? "about"
+      ? "org"
       : "dashboard";
 
 // a module that needs a higher plan than the one subscribed
@@ -5727,18 +6310,9 @@ const renderBrandMark = () => {
       />
     );
   }
-  const initials = (org?.name || "Auron CommissionOS")
-    .split(" ")
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase();
   return (
-    <div
-      className="w-9 h-9 rounded-xl flex items-center justify-center text-white font-bold text-sm shadow-md shrink-0 border border-white/15"
-      style={{ backgroundColor: org.accentColor || "#DC2626" }}
-    >
-      {initials || "AC"}
+    <div className="w-9 h-9 rounded-xl shadow-md shrink-0 overflow-hidden">
+      <AuronMark size={36} />
     </div>
   );
 };
@@ -5782,10 +6356,10 @@ return (
           {renderBrandMark()}
           <div className="min-w-0">
             <div className="text-sm font-bold text-white truncate tracking-tight">
-              {org.productName || "CommissionOS"}
+              {brandLabel(org)}
             </div>
             <div className="text-[11px] text-slate-300/80 truncate">
-              {org.tagline || "Auron CommissionOS"}
+              {org.tagline || "Enterprise Revenue & Incentive Cloud"}
             </div>
           </div>
         </div>
@@ -5984,6 +6558,24 @@ return (
                 className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
               >
                 <User className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModule("messages")}
+                title="Support Messaging"
+                aria-label="Support Messaging"
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+              >
+                <MessageSquare className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModule("contact")}
+                title="Contact Us"
+                aria-label="Contact Us"
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+              >
+                <Phone className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -6186,6 +6778,8 @@ return (
               setEngine={setEngine}
               isPartner={isPartner}
               canCalculate={isAdmin}
+              ownEmail={session?.email}
+              ownName={session?.name}
               notify={notify}
             />
           )}
@@ -8540,6 +9134,18 @@ function ModuleSubscriptionBilling({
         </div>
       </div>
 
+      {editSlot && (
+        <button
+          type="button"
+          onClick={() =>
+            document.getElementById("manager-sub-editor")?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+          className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2"
+        >
+          <Edit3 className="w-4 h-4" /> Edit subscription, price & access
+        </button>
+      )}
+
       {/* Current Subscription Overview & Usage Quotas */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Current Active Plan Summary */}
@@ -8701,7 +9307,7 @@ function ModuleSubscriptionBilling({
         </div>
       </div>
 
-      {editSlot}
+      <div id="manager-sub-editor">{editSlot}</div>
 
       {/* Section 14: Subscription Plans Comparison Matrix */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
@@ -12132,6 +12738,8 @@ function ModuleCalculator({
   setEngine,
   isPartner = false,
   canCalculate = true,
+  ownEmail = "",
+  ownName = "",
   notify,
 }) {
   const [period, setPeriod] = useState("November 2026");
@@ -12139,8 +12747,20 @@ function ModuleCalculator({
   const [targetScope, setTargetScope] = useState(canCalculate ? "ALL" : (employees[0] && employees[0].id) || "ALL");
   const [running, setRunning] = useState(false);
   const [resultPopup, setResultPopup] = useState(null);
-  const results = engine.results;
-  const exceptions = engine.exceptions;
+  // employee / partner: only their own calculation (from the last run, or worked out from their validated transactions)
+  const lcm2 = (v) => String(v || "").trim().toLowerCase();
+  const myEmps = canCalculate
+    ? employees
+    : (employees || []).filter((e) => lcm2(e.email) === lcm2(ownEmail) || lcm2(e.name) === lcm2(ownName));
+  const ownList = !canCalculate && !myEmps.length && (employees || []).length === 1 ? employees : myEmps;
+  const serverResults = engine.results || [];
+  let results = canCalculate
+    ? serverResults
+    : serverResults.filter((r) => ownList.some((e) => e.id === r.employeeId || lcm2(e.name) === lcm2(r.employeeName)));
+  if (!canCalculate && !results.length) results = deriveOwnResults(ownList, policies, transactions);
+  const exceptions = canCalculate
+    ? engine.exceptions || []
+    : (engine.exceptions || []).filter((ex) => ownList.some((e) => lcm2(e.name) === lcm2(ex.employee)));
 
   // the calculation runs on the server (POST /api/engine/run) using the policies stored in PostgreSQL
   const runCalculation = async () => {
@@ -12609,13 +13229,13 @@ function ModuleCalculator({
         </div>
       )}
 
-      {/* BLOCK 4: RESULTS — ONE BLOCK PER PERSON (hidden for partners) */}
-      {!isPartner && results.length > 0 && (
+      {/* BLOCK 4: RESULTS — ONE BLOCK PER PERSON (an employee / partner sees only their own) */}
+      {results.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
           <BlockHeader
             num="4"
             title="Calculation Results & Policy Breakdown"
-            subtitle={`${period} — one block per employee / partner`}
+            subtitle={canCalculate ? `${period} — one block per employee / partner` : `${period} — your own commission calculation`}
           />
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {results.map((r) => {
@@ -12775,6 +13395,12 @@ function ModuleCalculator({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {!canCalculate && results.length === 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs text-sm text-slate-600">
+          <strong className="text-slate-900">No calculation yet.</strong> Your commission calculation appears here as soon as you have validated sales and a commission plan assigned to you.
         </div>
       )}
 

@@ -16,9 +16,11 @@ async function ensureManagerAccount(db) {
     await db.account.create({ data: { name, email, role: 'admin', provider: 'Email', passwordHash } });
     return { email, created: true };
   }
+  // NOTE: tokenVersion is NOT incremented here. Bumping it on every server start signed the manager out
+  // (every saved token became invalid, so /contact, /auth/me ... returned 401 "session no longer valid").
   await db.account.update({
     where: { id: existing.id },
-    data: { passwordHash, role: 'admin', status: 'Active', tokenVersion: existing.tokenVersion + 1 },
+    data: { passwordHash, role: 'admin', status: 'Active' },
   });
   return { email, created: false };
 }
