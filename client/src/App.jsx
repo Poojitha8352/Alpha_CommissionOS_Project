@@ -173,8 +173,46 @@ const MANAGER_HIDDEN_MODULES = [
   "calculator",
   "statements",
 ];
-const isManagerEmail = (e) =>
-  String(e || "").trim().toLowerCase() === MANAGER_EMAIL;
+const ADMIN_PORTAL_KEY = "auron-commissionos:admin-portal-emails";
+const readAdminPortalEmails = () => {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(ADMIN_PORTAL_KEY) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch (e) {
+    return [];
+  }
+};
+// people who signed in through the Admin portal (#admin) with Google stay in the Admin portal
+const markAdminPortalEmail = (email, on) => {
+  const em = String(email || "").trim().toLowerCase();
+  if (!em) return;
+  try {
+    const list = readAdminPortalEmails().filter((x) => x !== em);
+    if (on) list.push(em);
+    window.localStorage.setItem(ADMIN_PORTAL_KEY, JSON.stringify(list));
+  } catch (e) {
+    /* ignore */
+  }
+};
+// the fixed manager account plus anybody who signed in through the Admin portal
+const isManagerEmail = (e) => {
+  const em = String(e || "").trim().toLowerCase();
+  return em === MANAGER_EMAIL || readAdminPortalEmails().includes(em);
+};
+// krish@ is the Manager on #admin (only Subscription & Billing, Request Demo, Contact Us and Support Messaging)
+// and gets the full Business Owner workspace on #owner. The two addresses stay separate: the view follows the address.
+const isManagerView = (e) => {
+  const em = String(e || "").trim().toLowerCase();
+  if (!isManagerEmail(em)) return false;
+  if (em === MANAGER_EMAIL) {
+    try {
+      if (String(window.location.hash || "").toLowerCase() === "#owner") return false;
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  return true;
+};
 
 const formatINR = (amount) => {
   const num = Number(amount) || 0;
@@ -198,7 +236,7 @@ const isoToDmy = (d) => {
 
 const roleLabelOf = (role) =>
   role === "admin"
-    ? "Admin / Owner"
+    ? "Business Owner"
     : role === "employee"
       ? "Employee (Limited access)"
       : "User (View only)";
@@ -238,6 +276,26 @@ const UI_PREFIX = "auron-commissionos:ui:";
 // Who is signed in: 'admin' (can edit everything), 'employee' (limited edit) or 'user' (view only).
 // The server enforces this too — this just stops the screen from even trying a refused change.
 let ACCESS = "admin";
+// Demo accounts (created when the admin accepts a "Free demo request") see the full owner workspace, but EMPTY:
+// no real company data is loaded and nothing they do is sent to the server.
+let DEMO = false;
+const DEMO_NAME_RE = /\(demo(?:\s+till\s+(\d{4}-\d{2}-\d{2}))?\)\s*$/i;
+// Only this e-mail opens the real Business Owner workspace (and the manager account opens the Admin portal).
+// Every other admin-level login (demo requests, new subscribers) gets the separate, view-only demo workspace.
+const OWNER_EMAIL = "poojitha@alphaauron.com";
+const isDemoUser = (u) => {
+  if (!u || u.role !== "admin") return false;
+  const em = String(u.email || "").trim().toLowerCase();
+  return em !== OWNER_EMAIL && !isManagerEmail(em);
+};
+// the demo login works only until the date saved in the account name "Name (Demo till YYYY-MM-DD)" (1 to 15 days after it was accepted)
+const demoExpired = (u) => {
+  const m = String((u && u.name) || "").match(DEMO_NAME_RE);
+  if (!m || !m[1]) return false;
+  const end = new Date(`${m[1]}T23:59:59`);
+  return !Number.isNaN(end.getTime()) && Date.now() > end.getTime();
+};
+const DEMO_ENDED_MSG = "Your demo period has ended. Please contact us to continue with a subscription.";
 const writeAllowed = (name) =>
   ACCESS === "admin" ||
   (ACCESS === "employee" && (name === "disputes" || name === "statements" || name === "transactions")) ||
@@ -313,6 +371,11 @@ function useSyncedCollection(name, idKey = "id", order = "asc", initial = []) {
       const prev = ref.current;
       const next = typeof updater === "function" ? updater(prev) : updater;
       if (next === prev) return;
+      if (DEMO) {
+        // demo workspace is view-only: nothing changes; a toast appears only when the person just clicked something
+        if (Date.now() - (window.__lastUserAct || 0) < 1500) blockedWrite();
+        return;
+      }
       if (!writeAllowed(name)) {
         blockedWrite();
         return;
@@ -343,6 +406,10 @@ function useSyncedObject(name, initial = {}) {
       const prev = ref.current;
       const next = typeof updater === "function" ? updater(prev) : updater;
       if (next === prev) return;
+      if (DEMO) {
+        if (Date.now() - (window.__lastUserAct || 0) < 1500) blockedWrite();
+        return;
+      }
       if (!writeAllowed(name)) {
         blockedWrite();
         return;
@@ -639,12 +706,16 @@ function computePolicyCommission(
           { product: "Product B", rate: 5 },
           { product: "Product C", rate: 8 },
         ];
-      const found = map.find((p) => p.product === product) || map[0];
+      const typed = String(product || "").trim().toLowerCase();
+      const exact = map.find((p) => String(p.product || "").trim().toLowerCase() === typed);
+      const found = exact || map[0];
       const rate = found ? Number(found.rate) : 3;
       const comm = (sales * rate) / 100;
       return {
         commission: comm,
-        breakdown: `${product} (${rate}%) on ${formatINR(sales)} = ${formatINR(comm)}`,
+        breakdown: exact
+          ? `${exact.product} (${rate}%) on ${formatINR(sales)} = ${formatINR(comm)}`
+          : `${String(product || "").trim() || "SKU"} is not in this policy's list, so the first rate (${found ? found.product : "default"} ${rate}%) is used: ${formatINR(sales)} = ${formatINR(comm)}`,
       };
     }
     case "F": {
@@ -807,15 +878,15 @@ function InviteAcceptPage({ invite, onAccept }) {
 // ============================================================================
 function AppFooter({ org }) {
   const year = new Date().getFullYear();
-  const name = org?.name || "Auron Technologies";
+  const name = COMPANY_NAME;
   const contact = getContact(org);
   return (
     <footer className="mt-auto border-t border-slate-200 bg-gradient-to-b from-white to-slate-50">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-7 grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-700 text-white flex items-center justify-center font-extrabold text-[11px]">
-              AC
+            <div className="w-8 h-8 rounded-full overflow-hidden bg-white shrink-0">
+              <img src={HOME_LOGO} alt="Auron CommissionOS" className="w-full h-full object-cover rounded-full" />
             </div>
             <div className="text-sm font-extrabold text-slate-900">
               Auron CommissionOS
@@ -862,7 +933,7 @@ function AppFooter({ org }) {
           <div className="text-slate-500 pl-5">{contact.days}</div>
           <div className="flex items-start gap-2 text-slate-500">
             <MapPin className="w-3.5 h-3.5 text-rose-500 mt-0.5 shrink-0" />{" "}
-            <span>{org?.address || "Bangalore, India"}</span>
+            <span>{org?.address || "28-39/6, First Floor, Punganur, 28th Block, Kothaindlu, Madanapalli Road, Chittoor District, Andhra Pradesh – 517247, India."}</span>
           </div>
         </div>
       </div>
@@ -881,8 +952,8 @@ function SplashScreen({ text, action, secondary }) {
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#050505] via-[#4A0E0E] to-[#DC2626] flex items-center justify-center p-6 text-white">
       <div className="text-center space-y-4 anim-pop max-w-sm">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center font-extrabold glow-pulse">
-          AC
+        <div className="w-14 h-14 mx-auto rounded-full overflow-hidden bg-white glow-pulse">
+          <img src={HOME_LOGO} alt="Auron CommissionOS" className="w-full h-full object-cover" />
         </div>
         <div className="text-sm font-semibold">{text}</div>
         {!action && !String(text).startsWith("Could not") && (
@@ -1066,6 +1137,7 @@ function GoogleSignInButton({ config, onResult }) {
   );
 }
 
+let LOGIN_FROM_HOME = false; // true when the login page was opened with the home-page profile / sign-in button
 function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
   const [tab, setTab] = useState("signin");
   const [form, setForm] = useState({ name: "", email: "", password: "" });
@@ -1075,14 +1147,14 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
   const isAdmin = mode === "admin" || mode === "manager";
   const meta = {
     manager: {
-      title: "Manager Portal",
-      sub: "Sign in with your manager e-mail and password to open the manager home page.",
+      title: "Admin Portal",
+      sub: "Sign in with your admin e-mail and password to open the admin home page.",
       badge: "bg-amber-100 text-amber-800",
       icon: Briefcase,
     },
     admin: {
-      title: "Admin Portal",
-      sub: "Full access — manage users, data, settings and approvals.",
+      title: LOGIN_FROM_HOME ? "Sign up / in" : "BUSINESS OWNER PORTAL",
+      sub: LOGIN_FROM_HOME ? "Sign in with your e-mail and password to open your workspace." : "Full access — manage users, data, settings and approvals.",
       badge: "bg-rose-100 text-rose-700",
       icon: ShieldCheck,
     },
@@ -1105,7 +1177,8 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
     e.preventDefault();
 
     console.log("hey i am submit");
-    if (!form.name.trim()) return setError("Please enter your name.");
+    const signingIn = tab === "signin" || isAdmin;
+    if (!signingIn && !form.name.trim()) return setError("Please enter your name.");
     if (!/^\S+@\S+\.\S+$/.test(form.email))
       return setError("Please enter a valid email address.");
     if (form.password.length < 6)
@@ -1117,7 +1190,7 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
       return setError("Invalid manager e-mail or password.");
     setError("");
     setBusy(true);
-    const payload = form;
+    const payload = { ...form, name: form.name.trim() || form.email.split("@")[0] };
     const res = await (tab === "signin" || isAdmin
       ? onSignIn(payload)
       : onRegister(payload));
@@ -1147,8 +1220,8 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
           <div className="absolute top-1/3 right-16 w-24 h-24 rounded-3xl border border-white/20 bg-white/5 rotate-12 float-slow" />
           <div className="absolute bottom-1/4 left-16 w-16 h-16 rounded-2xl border border-white/20 bg-white/5 -rotate-12 float-slower" />
           <div className="relative flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center font-extrabold">
-              AC
+            <div className="w-11 h-11 rounded-full overflow-hidden bg-white shrink-0">
+              <img src={HOME_LOGO} alt="Auron CommissionOS" className="w-full h-full object-cover rounded-full" />
             </div>
             <div className="text-lg font-extrabold tracking-tight">
               Auron CommissionOS
@@ -1294,7 +1367,7 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
                 </button>
               </form>
 
-              {mode === "admin" && (
+              {mode === "manager" && (
                 <>
                   <div className="flex items-center gap-3 text-[11px] text-slate-400 font-semibold">
                     <span className="h-px flex-1 bg-slate-200" /> OR{" "}
@@ -1399,7 +1472,7 @@ const ruleTextOf = (p) => {
   return p.description || "";
 };
 
-function PolicyInsights({ policies, hideLive = false }) {
+function PolicyInsights({ policies, hideLive = false, liveOnly = false }) {
   const [planId, setPlanId] = useState(policies[0] ? policies[0].id : "");
   const [amount, setAmount] = useState(100000);
   const [count, setCount] = useState(1);
@@ -1526,6 +1599,7 @@ function PolicyInsights({ policies, hideLive = false }) {
       )}
 
       {/* HOW EACH PLAN PLAYS */}
+      {!liveOnly && (
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
         <div>
           <h3 className="text-base font-bold text-slate-900">
@@ -1609,6 +1683,7 @@ function PolicyInsights({ policies, hideLive = false }) {
           })}
         </div>
       </div>
+      )}
     </div>
   );
 }
@@ -2031,7 +2106,135 @@ function EngineSteps() {
 // ============================================================================
 // ADMIN: SUPPORT MESSAGES (everything users wrote through "Contact Us — Any Query?")
 // ============================================================================
+const DEMO_ACCEPT_KEY = "auron-commissionos:demo-accepted";
+// copy of every demo request sent from this browser, so it is visible on the Request Demo page even if the server did not store it
+const LOCAL_DEMO_KEY = "auron-commissionos:demo-requests-local";
+const readLocalDemoRequests = () => {
+  try {
+    const v = JSON.parse(window.localStorage.getItem(LOCAL_DEMO_KEY) || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch (e) {
+    return [];
+  }
+};
+const saveLocalDemoRequest = (row) => {
+  try {
+    window.localStorage.setItem(LOCAL_DEMO_KEY, JSON.stringify([row, ...readLocalDemoRequests()].slice(0, 50)));
+  } catch (e) {
+    /* ignore */
+  }
+};
+const mergeLocalDemoRequests = (serverRows) => {
+  const refOf = (m) => (String(m || "").match(/Request ref:\s*(\S+)/i) || [])[1];
+  const have = new Set((serverRows || []).map((r) => refOf(r.message)).filter(Boolean));
+  const extra = readLocalDemoRequests().filter((r) => !have.has(refOf(r.message)));
+  return [...(serverRows || []), ...extra];
+};
+// a demo request / plan sign-up is recognised by its topic OR by the first words of its message
+const isDemoRequestRow = (r) =>
+  !/^\s*contact:/i.test(String(r.topic || "")) && // questions typed in the home-page contact form always belong to Support Messages
+  (/demo/i.test(String(r.topic || "")) ||
+    /free demo request/i.test(String(r.message || "").slice(0, 60)) ||
+    /Preferred username:/i.test(String(r.message || "")));
+const isPlanSignupRow = (r) => !isDemoRequestRow(r) && /plan sign-?up/i.test(`${r.topic || ""} ${String(r.message || "").slice(0, 60)}`);
+const newestFirst = (list) => [...(list || [])].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+const readDemoAccepted = () => {
+  try {
+    return JSON.parse(window.localStorage.getItem(DEMO_ACCEPT_KEY) || "{}") || {};
+  } catch (e) {
+    return {};
+  }
+};
+const autoAccepted = (m) => /Status:\s*Accepted automatically/i.test(String((m && m.message) || ""));
+// "Key: value" lines of a request, shown as a tidy grid instead of a raw text dump
+const parseRequestMessage = (message, topic) => {
+  const fields = [];
+  const notes = [];
+  const skip = String(topic || "").trim().toLowerCase();
+  String(message || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .forEach((l) => {
+      const m = l.match(/^([A-Za-z][^:]{1,38}):\s*(.*)$/);
+      if (m) fields.push([m[1], m[2] || "-"]);
+      else if (l.toLowerCase() !== skip) notes.push(l);
+    });
+  return { fields, notes };
+};
+const demoField = (message, label) => {
+  const m = String(message || "").match(new RegExp(`^${label}:\\s*(.*)$`, "mi"));
+  return m ? m[1].trim() : "";
+};
+// strong random password: 14 characters with upper + lower case, digits and symbols (crypto-random, no look-alike letters)
+const strongPassword = () => {
+  const sets = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "@#$%&*!?"];
+  const rnd = (n) => {
+    try {
+      const a = new Uint32Array(1);
+      window.crypto.getRandomValues(a);
+      return a[0] % n;
+    } catch (e) {
+      return Math.floor(Math.random() * n);
+    }
+  };
+  const chars = [];
+  [3, 6, 3, 2].forEach((count, i) => {
+    for (let k = 0; k < count; k += 1) chars.push(sets[i][rnd(sets[i].length)]);
+  });
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = rnd(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+};
+// mail with the login e-mail, the strong password, the owner login link and the partner login link
+const credentialsMailLink = (m, password, kind, till) => {
+  const origin = window.location.origin;
+  const ownerLink = `${origin}/#owner`;
+  const partnerLink = `${origin}/#partner`;
+  const isDemo = kind !== "subscription";
+  const subject = encodeURIComponent(isDemo ? "Your Auron CommissionOS demo login" : "Your Auron CommissionOS login details");
+  const intro = isDemo
+    ? "Your free demo request has been accepted."
+    : "Thank you for subscribing to Auron CommissionOS. Your account is ready.";
+  const outro = isDemo
+    ? `The demo workspace is view-only and contains no company data, so you can explore every module and screen without any real information being shown.${till ? ` This demo login works until ${till}; after that you will not be able to sign in.` : ""}`
+    : "Please change your password after your first sign-in.";
+  const body = encodeURIComponent(
+    `Hi ${m.name},\n\n${intro} Sign in with these details:\n\nLogin e-mail: ${m.email}\nPassword: ${password}\n\n${isDemo ? `Demo login: ${ownerLink}\nPartner login link: ${partnerLink}` : `Partner login: ${partnerLink}`}\n\n${outro}\n\nRegards,\nAuron CommissionOS team`,
+  );
+  return `mailto:${m.email}?subject=${subject}&body=${body}`;
+};
+const demoMailLink = (m, password) => credentialsMailLink(m, password, "demo");
 function ModuleMessages({ notify }) {
+  const [accepted, setAccepted] = useState(readDemoAccepted);
+  const [accepting, setAccepting] = useState("");
+  const acceptDemo = async (m) => {
+    const email = String(m.email || "").trim().toLowerCase();
+    const password = strongPassword();
+    setAccepting(m.id);
+    try {
+      await api.post("/admin/accounts", {
+        name: `${String(m.name || "Demo user").trim()} (Demo)`,
+        email,
+        password,
+        role: "admin",
+      });
+      const next = { ...readDemoAccepted(), [m.id]: { password, at: new Date().toISOString() } };
+      try {
+        window.localStorage.setItem(DEMO_ACCEPT_KEY, JSON.stringify(next));
+      } catch (e) {
+        /* ignore */
+      }
+      setAccepted(next);
+      notify(`Demo accepted. Login created for ${email} - opening the e-mail with the credentials.`);
+      window.location.href = demoMailLink(m, password);
+    } catch (err) {
+      notify(err.message || "Could not create the demo login.", "error");
+    }
+    setAccepting("");
+  };
   const [rows, setRows] = useState(null);
   const [q, setQ] = useState("");
   const [error, setError] = useState("");
@@ -2040,7 +2243,7 @@ function ModuleMessages({ notify }) {
     // (the App keeps "ignore auth-expired" switched on for the whole time this page is open)
     window.__ignoreAuthExpired = true;
     try {
-      setRows(await api.get("/contact"));
+      setRows(newestFirst(await api.get(`/contact?_=${Date.now()}`)));
       setError("");
     } catch (err) {
       console.warn("Support Messages: the server refused GET /contact:", err);
@@ -2055,7 +2258,9 @@ function ModuleMessages({ notify }) {
     const timer = setInterval(load, 30000); // new messages show up by themselves
     return () => clearInterval(timer);
   }, [load]);
-  const shown = (rows || []).filter((r) =>
+  // demo requests and plan sign-ups are shown only under "Request Demo"
+  const inbox = (rows || []).filter((r) => !isDemoRequestRow(r) && !isPlanSignupRow(r));
+  const shown = inbox.filter((r) =>
     `${r.name} ${r.email} ${r.topic} ${r.message}`
       .toLowerCase()
       .includes(q.trim().toLowerCase()),
@@ -2065,7 +2270,7 @@ function ModuleMessages({ notify }) {
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center gap-3">
         <div>
           <div className="text-sm font-bold text-slate-900">
-            Support Messages ({rows ? rows.length : "…"})
+            Support Messages ({rows ? inbox.length : "…"})
           </div>
           <div className="text-[11px] text-slate-500">
             Queries sent by users from "Contact Us — Any Query?". Updates every
@@ -2121,6 +2326,39 @@ function ModuleMessages({ notify }) {
             <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">
               {m.message}
             </p>
+            {/free demo request/i.test(m.topic) && (
+              <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <div className="mr-auto">
+                  <div className="font-bold text-emerald-900">
+                    Demo for {demoField(m.message, "Organisation") || m.name}
+                  </div>
+                  {accepted[m.id] ? (
+                    <div className="text-emerald-800">
+                      Accepted · login: <b>{m.email}</b> · password: <b className="font-mono">{accepted[m.id].password}</b>
+                    </div>
+                  ) : (
+                    <div className="text-emerald-800">Accept to create an empty owner-style demo login and e-mail the credentials.</div>
+                  )}
+                </div>
+                {accepted[m.id] ? (
+                  <a
+                    href={demoMailLink(m, accepted[m.id].password)}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                  >
+                    Send credentials again
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={accepting === m.id}
+                    onClick={() => acceptDemo(m)}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold"
+                  >
+                    {accepting === m.id ? "Creating login…" : "Accept & send credentials"}
+                  </button>
+                )}
+              </div>
+            )}
             <a
               href={`mailto:${m.email}?subject=${encodeURIComponent(`Re: ${m.topic} — Auron CommissionOS`)}`}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold"
@@ -2139,6 +2377,315 @@ function ModuleMessages({ notify }) {
             Loading…
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// MANAGER: REQUEST DEMO (free demo requests + plan sign-ups from the public website)
+// ============================================================================
+function ModuleDemoRequests({ notify, session }) {
+  const [tab, setTab] = useState("demo");
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+  const [q, setQ] = useState("");
+  const [accepted, setAccepted] = useState(readDemoAccepted);
+  const [busy, setBusy] = useState("");
+  const [demoDays, setDemoDays] = useState(7);
+  const load = useCallback(async () => {
+    window.__ignoreAuthExpired = true;
+    try {
+      setRows(newestFirst(mergeLocalDemoRequests(await api.get(`/contact?_=${Date.now()}`))));
+      setError("");
+    } catch (err) {
+      setError(`${err.message || "Request refused"}. The server did not allow this login to read the requests.`);
+    } finally {
+      if (window.__lastGoodToken && !tokenStore.get()) tokenStore.set(window.__lastGoodToken);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 10000);
+    window.addEventListener("focus", load);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", load);
+    };
+  }, [load]);
+  const isDemo = isDemoRequestRow;
+  const isSub = isPlanSignupRow;
+  const demoRows = (rows || []).filter(isDemo);
+  const subRows = (rows || []).filter(isSub);
+  const list = (tab === "demo" ? demoRows : subRows).filter((r) =>
+    `${r.name} ${r.email} ${r.phone} ${r.message}`.toLowerCase().includes(q.trim().toLowerCase()),
+  );
+  // the server sends the professional e-mail (POST /admin/send-credentials); if that route is not installed yet we fall back to the mail app
+  const emailCredentials = async (m, password, kind, till) => {
+    try {
+      await api.post("/admin/send-credentials", {
+        to: String(m.email || "").trim().toLowerCase(),
+        name: m.name,
+        password,
+        kind,
+        till: till || "",
+        ownerLink: `${window.location.origin}/#owner`,
+        partnerLink: `${window.location.origin}/#partner`,
+      });
+      return "";
+    } catch (err) {
+      const msg = String((err && err.message) || "unknown error");
+      return /not found/i.test(msg)
+        ? "the server has no /api/admin/send-credentials route yet (add credentials.js and restart the server)"
+        : msg;
+    }
+  };
+  const approve = async (m) => {
+    const email = String(m.email || "").trim().toLowerCase();
+    const password = strongPassword();
+    const kind = tab === "demo" ? "demo" : "subscription";
+    const endDate = new Date(Date.now() + Math.min(15, Math.max(1, Number(demoDays) || 7)) * 86400000);
+    const till = kind === "demo" ? `${endDate.getFullYear()}-${String(endDate.getMonth() + 1).padStart(2, "0")}-${String(endDate.getDate()).padStart(2, "0")}` : "";
+    const accountName = kind === "demo" ? `${String(m.name || "Demo user").trim()} (Demo till ${till})` : String(m.name || email.split("@")[0]).trim();
+    setBusy(m.id);
+    try {
+      const findExisting = async () => {
+        try {
+          const list = await api.get("/admin/accounts");
+          const arr = Array.isArray(list) ? list : (list && (list.accounts || list.users)) || [];
+          return arr.find((x) => String(x.email || "").trim().toLowerCase() === email) || null;
+        } catch (e) {
+          return null;
+        }
+      };
+      // the e-mail already has a login: after a confirmation it gets the new strong password instead
+      const resetExisting = async (existing) => {
+        if (email === String((session && session.email) || "").toLowerCase() || isManagerEmail(email)) {
+          throw new Error("This is your own / the manager account, so its password cannot be reset here.");
+        }
+        if (!window.confirm(`${email} already has an account. Set a new strong password for it and send the new login details?`)) {
+          return false;
+        }
+        await api.put(`/admin/accounts/${existing.id}`, {
+          name: kind === "demo" ? accountName : existing.name || accountName,
+          role: kind === "demo" ? "admin" : existing.role || "user",
+          status: existing.status || "Active",
+          newPassword: password,
+        });
+        return true;
+      };
+      const existingFirst = await findExisting();
+      if (existingFirst) {
+        if (!(await resetExisting(existingFirst))) {
+          setBusy("");
+          return;
+        }
+      } else {
+        try {
+          await api.post("/admin/accounts", { name: accountName, email, password, role: kind === "demo" ? "admin" : "user" });
+        } catch (err) {
+          if (!/already exists/i.test(String((err && err.message) || ""))) throw err;
+          const again = await findExisting();
+          if (!again) throw new Error("This e-mail already has an account, but it could not be found in the account list. Delete it in Users & Login Activity and try again.");
+          if (!(await resetExisting(again))) {
+            setBusy("");
+            return;
+          }
+        }
+      }
+      const next = { ...readDemoAccepted(), [m.id]: { password, at: new Date().toISOString(), kind, till } };
+      try {
+        window.localStorage.setItem(DEMO_ACCEPT_KEY, JSON.stringify(next));
+      } catch (e) {
+        /* ignore */
+      }
+      setAccepted(next);
+      const mailErr = await emailCredentials(m, password, kind, till);
+      if (!mailErr) {
+        notify(`Login details e-mailed to ${email}.`);
+      } else {
+        notify(`Login saved, but the server could not e-mail it: ${mailErr}. Opening your mail app instead.`, "error");
+        setTimeout(() => {
+          window.location.href = credentialsMailLink(m, password, kind, till);
+        }, 3500);
+      }
+    } catch (err) {
+      notify(err.message || "Could not create the login.", "error");
+    }
+    setBusy("");
+  };
+  const resend = async (m) => {
+    const a = accepted[m.id];
+    if (!a) return;
+    const mailErr = await emailCredentials(m, a.password, a.kind || (tab === "demo" ? "demo" : "subscription"), a.till);
+    if (!mailErr) {
+      notify(`Login details e-mailed again to ${m.email}.`);
+    } else {
+      notify(`The server could not e-mail it: ${mailErr}. Opening your mail app instead.`, "error");
+      setTimeout(() => {
+        window.location.href = credentialsMailLink(m, a.password, a.kind || "demo", a.till);
+      }, 3500);
+    }
+  };
+  const copyDetails = async (m) => {
+    const a = accepted[m.id];
+    const txt = `Login e-mail: ${m.email}\nPassword: ${a.password}\nOwner login: ${window.location.origin}/#owner\nPartner login: ${window.location.origin}/#partner`;
+    try {
+      await navigator.clipboard.writeText(txt);
+      notify("Login details copied.");
+    } catch (e) {
+      notify("Could not copy. Select the password on screen and copy it.", "error");
+    }
+  };
+  return (
+    <div className="space-y-5">
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center gap-3">
+        <div>
+          <div className="text-sm font-bold text-slate-900">Request Demo</div>
+          <div className="text-[11px] text-slate-500">
+            Free demo requests and plan sign-ups from the home page. Accept to create the login and e-mail the credentials. Updates every 10 seconds.
+          </div>
+          <div className="text-[10px] text-slate-400">
+            {rows ? `Inbox received from the server: ${rows.length} message(s) · demo requests: ${demoRows.length} · sign-ups: ${subRows.length}` : "Loading…"}
+          </div>
+        </div>
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search name, e-mail or phone…"
+          className="ml-auto w-full sm:w-72 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            load();
+            notify("Requests refreshed.");
+          }}
+          className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold"
+        >
+          Refresh
+        </button>
+      </div>
+      <div className="flex gap-2">
+        {[
+          ["demo", `Demo requests (${rows ? demoRows.length : "…"})`],
+          ["sub", `Subscriptions (${rows ? subRows.length : "…"})`],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold border ${tab === id ? "bg-red-600 text-white border-red-600" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">{error}</div>}
+      <div className="space-y-4">
+        {list.map((m) => (
+          <div key={m.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs text-xs space-y-3">
+            {(() => {
+              const parsed = parseRequestMessage(m.message, m.topic);
+              return (
+                <>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <div className="text-base font-bold text-slate-900">
+                      {tab === "demo" ? demoField(m.message, "Organisation") || m.name : m.name}
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 font-bold">{m.topic}</span>
+                    <span className="text-[11px] text-slate-400">{new Date(m.createdAt).toLocaleString("en-IN")}</span>
+                  </div>
+                  <div className="text-slate-600">
+                    {m.name !== (demoField(m.message, "Organisation") || m.name) ? <>{m.name} · </> : null}
+                    {m.email}
+                    {m.phone && m.phone !== "0000000000" ? ` · ${m.phone}` : ""}
+                  </div>
+                  {m.local && <div className="text-[10px] text-amber-600">Saved in this browser (the server inbox did not return it)</div>}
+                  {parsed.fields.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-3 rounded-xl bg-slate-50 border border-slate-200 p-4">
+                      {parsed.fields.map(([k, v], i) => (
+                        <div key={`${k}-${i}`} className="min-w-0">
+                          <div className="text-[10px] uppercase tracking-wide font-bold text-slate-400">{k}</div>
+                          <div className="text-xs font-semibold text-slate-800 break-words">{v}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {parsed.notes.length > 0 && <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">{parsed.notes.join("\n")}</p>}
+                </>
+              );
+            })()}
+            <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+              <div className="mr-auto">
+                {autoAccepted(m) && !accepted[m.id] ? (
+                  <div className="text-emerald-800">
+                    Accepted automatically · the demo login was created and e-mailed to <b>{m.email}</b>{demoField(m.message, "Valid until") ? <> · valid till <b>{demoField(m.message, "Valid until")}</b></> : null}
+                  </div>
+                ) : accepted[m.id] ? (
+                  <div className="text-emerald-800">
+                    Login created · e-mail: <b>{m.email}</b> · password: <b className="font-mono">{accepted[m.id].password}</b>
+                    {accepted[m.id].till ? <> · valid till <b>{accepted[m.id].till}</b></> : null}
+                  </div>
+                ) : (
+                  <div className="text-emerald-800">
+                    {tab === "demo"
+                      ? "Choose how many days the demo works (1 to 15), then accept to create a view-only demo login and e-mail the credentials."
+                      : "Create the owner login and e-mail the e-mail, a strong password and the partner link."}
+                  </div>
+                )}
+              </div>
+              {autoAccepted(m) && !accepted[m.id] ? null : accepted[m.id] ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => copyDetails(m)}
+                    className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold"
+                  >
+                    Copy details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => resend(m)}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                  >
+                    Send credentials again
+                  </button>
+                </>
+              ) : (
+                <>
+                {tab === "demo" && (
+                  <select
+                    value={demoDays}
+                    onChange={(e) => setDemoDays(Number(e.target.value))}
+                    className="rounded-xl border border-emerald-300 bg-white px-2.5 py-2 font-bold text-emerald-900"
+                    title="Demo validity"
+                  >
+                    {Array.from({ length: 15 }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>{n} day{n > 1 ? "s" : ""}</option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={busy === m.id}
+                  onClick={() => approve(m)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold"
+                >
+                  {busy === m.id ? "Creating login…" : tab === "demo" ? "Accept & send credentials" : "Create login & send credentials"}
+                </button>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+        {rows && list.length === 0 && (
+          <div className="py-14 text-center text-xs text-slate-400 bg-white rounded-2xl border border-slate-200">
+            {tab === "demo" ? "No demo requests yet." : "No subscriptions yet."}
+          </div>
+        )}
+        {!rows && !error && <div className="py-14 text-center text-xs text-slate-400">Loading…</div>}
       </div>
     </div>
   );
@@ -2181,6 +2728,9 @@ const brandLabel = (o) => {
   const n = String((o && o.productName) || "").trim();
   return !n || n.toLowerCase() === "commissionos" ? "Auron CommissionOS" : n;
 };
+// FIXED – these never change, whatever the admin or manager saves in Organisation Settings
+const COMPANY_NAME = "Alpha Auron pvt lmt";
+const PRODUCT_LOGO = "data:image/png;base64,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";
 const hasBrand = (snap) => !!(snap && snap.org && (snap.org.productName || snap.org.name || snap.org.logoDataUrl));
 
 // the default Auron logo (used until the admin uploads their own logo in Organisation Settings)
@@ -2269,6 +2819,24 @@ const buildStandardPolicy = (sp, id) => ({
   version: "v1.0",
   versions: [
     { version: "v1.0", date: new Date().toLocaleDateString("en-GB").replace(/\//g, "-"), author: "System", notes: `Standard ${STANDARD_MODEL_LABEL[sp.model]} (product specification)` },
+  ],
+});
+
+// Demo workspace: a few invented examples (nothing real) so every screen has something to look at. Nothing here is ever saved.
+const demoSampleData = () => ({
+  departments: [
+    { id: "DEMO-D1", name: "Sales", head: "Sample Head", members: 8, budgetTarget: "₹25,00,000" },
+    { id: "DEMO-D2", name: "Marketing", head: "Sample Head", members: 5, budgetTarget: "₹10,00,000" },
+    { id: "DEMO-D3", name: "Operations", head: "Sample Head", members: 4, budgetTarget: "₹8,00,000" },
+    { id: "DEMO-D4", name: "Customer Success", head: "Sample Head", members: 3, budgetTarget: "₹6,00,000" },
+  ],
+  policies: STANDARD_POLICIES.map((sp, i) => buildStandardPolicy(sp, `POL${String(i + 1).padStart(3, "0")}`)),
+  reversals: [
+    { id: "REV002", transactionId: "TXN-SAMPLE-02", invoiceNumber: "INV-SAMPLE-1002", employee: "Sample Employee", type: "Full Refund", originalSales: 60000, originalCommission: 3000, refundAmount: 60000, reversedCommission: 3000, remainingCommission: 0, date: "20-11-2026", reason: "Sample example: customer cancelled the order", status: "Processed" },
+    { id: "REV001", transactionId: "TXN-SAMPLE-01", invoiceNumber: "INV-SAMPLE-1001", employee: "Sample Employee", type: "Partial Refund", originalSales: 100000, originalCommission: 5000, refundAmount: 20000, reversedCommission: 1000, remainingCommission: 4000, date: "13-11-2026", reason: "Sample example: part of the order was returned", status: "Processed" },
+  ],
+  statements: [
+    { id: "STMT001", employeeId: "EMP-SAMPLE", employee: "Sample Employee", department: "Sales", period: "November 2026", eligibleSales: 400000, commissionRate: "5%", policyApplied: "Fixed Percentage — 5% (v1.0)", grossCommission: 20000, reversals: 1000, adjustments: 500, deductions: 0, netPayable: 19500, submittedDate: "30-11-2026", status: "Approved", locked: false, comments: [] },
   ],
 });
 
@@ -2617,7 +3185,7 @@ const PS_EXPLORE = [
 
 const PS_MANUAL = [
   ["Sign in and set up your organisation", [
-    "Open the manager portal and sign in with your manager e-mail and password.",
+    "Open the admin portal (#admin) and sign in with your admin e-mail and password.",
     "Open Organisation Settings and add company details, brand logo and theme.",
     "Invite employees and channel partners. They receive an invitation and create their own login.",
   ]],
@@ -2965,6 +3533,9 @@ function PsFlow() {
   );
 }
 
+// fixed logo of the public home page (never changes with the owner's uploaded logo)
+const HOME_LOGO = "data:image/jpeg;base64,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";
+
 function PublicSite({ onSignIn }) {
   const [theme, setTheme] = useState(() => {
     try {
@@ -3008,6 +3579,7 @@ function PublicSite({ onSignIn }) {
   const [role, setRole] = useState(0);
   const [faq, setFaq] = useState(0);
   const [demoMsg, setDemoMsg] = useState(null);
+  const [demoThanks, setDemoThanks] = useState(null);
   // contact page form
   const blankContact = { name: "", email: "", phone: "", topic: "General enquiry", message: "" };
   const [cf, setCf] = useState(blankContact);
@@ -3056,17 +3628,11 @@ function PublicSite({ onSignIn }) {
   const companyName = brand.name || "";
   const brandLogo = (
     <>
-      {brand.logoDataUrl ? (
-        <span className="ps-mark" style={{ background: "none", overflow: "hidden", padding: 0 }}>
-          <img src={brand.logoDataUrl} alt={brandName} style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 12 }} />
-        </span>
-      ) : (
-        <span className="ps-mark" style={{ background: "none", padding: 0 }}>
-          <AuronMark size={34} />
-        </span>
-      )}
+      <span className="ps-mark" style={{ background: "none", overflow: "hidden", padding: 0 }}>
+        <img src={HOME_LOGO} alt="Auron CommissionOS" style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }} />
+      </span>
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.15, textAlign: "left" }}>
-        <span className="ps-bt">{brandName}</span>
+        <span className="ps-bt">{COMPANY_NAME}</span>
         <small className="ps-bs">{brandTag}</small>
       </span>
     </>
@@ -3113,6 +3679,7 @@ function PublicSite({ onSignIn }) {
     if (demo.phone.replace(/\D/g, "").length < 10) return setDemoMsg({ ok: false, t: "Please enter a valid 10-digit phone number." });
     setSending(true);
     const fullName = `${demo.first} ${demo.last}`.trim();
+    const reqRef = `DEMO-${Date.now().toString(36).toUpperCase()}`;
     const message = [
       "Free demo request",
       `Organisation: ${demo.org}`,
@@ -3125,10 +3692,13 @@ function PublicSite({ onSignIn }) {
       `City / State: ${demo.city || "-"} / ${demo.state || "-"}`,
       `Timezone: ${demo.tz}`,
       `Currency: ${demo.cur}`,
+      `Request ref: ${reqRef}`,
     ].join("\n");
     try {
       await api.post("/public/demo-request", { name: fullName, email: demo.email, phone: demo.phone, topic: "Free demo request", message });
-      setDemoMsg({ ok: true, t: "Thank you. Your demo request has been sent to our team. We will contact you soon, and a confirmation is on its way to your e-mail." });
+      saveLocalDemoRequest({ id: `local-${reqRef}`, name: fullName, email: demo.email.trim(), phone: demo.phone, topic: "Free demo request", message, createdAt: new Date().toISOString(), local: true });
+      setDemoMsg(null);
+      setDemoThanks({ name: demo.first.trim(), email: demo.email.trim() });
       setDemo(blankDemo);
     } catch (err) {
       setDemoMsg({ ok: false, t: (err && err.message) || "We could not send your request just now. Please try again in a moment." });
@@ -3398,12 +3968,12 @@ function PublicSite({ onSignIn }) {
   };
 
   const sendRegistrationRequest = async (plan) => {
-    const message = `Starter plan sign-up request. Please send the one-time organisation registration link to ${payEmail}.`;
     try {
-      await api.post("/public/demo-request", { name: payEmail.split("@")[0], email: payEmail, phone: "0000000000", topic: "Plan sign-up", message });
-      setPayMsg({ ok: true, t: `Request received. We will email a one-time organisation registration link to ${payEmail}.` });
+      // free plan: the server creates the partner login and e-mails the certificate, credentials and access link
+      await api.post("/public/free-signup", { email: payEmail, planName: (plan && plan.name) || "Free Starter" });
+      setPayMsg({ ok: true, t: `Done! Your subscription certificate, login e-mail, password and partner login link have been e-mailed to ${payEmail}.` });
     } catch (err) {
-      setPayMsg({ ok: false, t: (err && err.message) || "We could not send your request just now. Please try again." });
+      setPayMsg({ ok: false, t: (err && err.message) || "We could not complete your sign-up just now. Please try again." });
     }
   };
 
@@ -3460,6 +4030,7 @@ function PublicSite({ onSignIn }) {
           } catch (e) {
             /* the payment is already captured by Razorpay; the confirm call only triggers the e-mail */
           }
+          // the server now creates the login, e-mails the certificate / receipt / invoice / access link and adds the subscriber to the admin's Request Demo page
           // the server checks the payment with Razorpay, then e-mails the tax invoice and the payment receipt to the payer
           let mailed = true;
           try {
@@ -3476,7 +4047,7 @@ function PublicSite({ onSignIn }) {
           setPayMsg({
             ok: true,
             t: mailed
-              ? `Payment successful. Payment ID: ${r.razorpay_payment_id}. Your invoice and receipt have been e-mailed to ${payEmail}, and we will send a one-time organisation registration link to the same address.`
+              ? `Payment successful. Payment ID: ${r.razorpay_payment_id}. Your subscription certificate, receipt, tax invoice, login details and plan access link have been e-mailed to ${payEmail}.`
               : `Payment successful. Payment ID: ${r.razorpay_payment_id}. We could not send the invoice e-mail just now; our team will e-mail your invoice and receipt to ${payEmail} shortly.`,
           });
           setPayBusy(false);
@@ -3755,7 +4326,6 @@ function PublicSite({ onSignIn }) {
       <nav className="ps-nav">
         <div className="ps-nav-in">
           <button className="ps-logo" onClick={() => go("home")}>{brandLogo}</button>
-          {companyName && <span className="ps-co" title="Company">{companyName}</span>}
           <div className="ps-tabs">
             {PS_PAGES.map(([k, l]) => (
               <button key={k} className={`ps-tab ${page === k ? "ps-on" : ""}`} onClick={() => go(k)}>{l}</button>
@@ -3768,7 +4338,7 @@ function PublicSite({ onSignIn }) {
           </button>
         </div>
         <div className={`ps-mnav ${menuOpen ? "ps-open" : ""}`}>
-          {companyName && <div className="ps-mco">{companyName} · {brandTag}</div>}
+          <div className="ps-mco">{COMPANY_NAME} · {brandTag}</div>
           {PS_PAGES.map(([k, l]) => (
             <button key={k} className={page === k ? "ps-on" : ""} onClick={() => go(k)}>{l}</button>
           ))}
@@ -3776,6 +4346,36 @@ function PublicSite({ onSignIn }) {
         </div>
       </nav>
       {body()}
+      {demoThanks && (
+        <div className="ps-ov" onClick={() => setDemoThanks(null)}>
+          <style>{`
+            @keyframes dtPop{0%{transform:scale(.6);opacity:0}60%{transform:scale(1.06);opacity:1}100%{transform:scale(1)}}
+            @keyframes dtRing{0%{stroke-dashoffset:176}100%{stroke-dashoffset:0}}
+            @keyframes dtTick{0%{stroke-dashoffset:48}100%{stroke-dashoffset:0}}
+            @keyframes dtRise{0%{transform:translateY(14px);opacity:0}100%{transform:translateY(0);opacity:1}}
+            @keyframes dtConf{0%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(-90px) rotate(260deg);opacity:0}}
+            .dt-card{animation:dtPop .55s cubic-bezier(.2,.9,.3,1.2) both}
+            .dt-ring{stroke-dasharray:176;animation:dtRing .7s ease .15s both}
+            .dt-tick{stroke-dasharray:48;animation:dtTick .45s ease .75s both}
+            .dt-r{animation:dtRise .5s ease both}
+            .dt-c{position:absolute;width:8px;height:8px;border-radius:2px;animation:dtConf 1.4s ease-out both}
+          `}</style>
+          <div className="ps-modal dt-card" onClick={(e) => e.stopPropagation()} style={{ textAlign: "center", position: "relative", overflow: "hidden", maxWidth: 420 }}>
+            {[["#DC2626", "12%", "46%", ".9s"], ["#F59E0B", "28%", "40%", "1s"], ["#10B981", "72%", "42%", "1.05s"], ["#3B82F6", "86%", "48%", ".95s"], ["#EC4899", "50%", "36%", "1.1s"], ["#DC2626", "64%", "50%", "1.15s"]].map(([c, l, t, d], i) => (
+              <span key={i} className="dt-c" style={{ background: c, left: l, top: t, animationDelay: d }} />
+            ))}
+            <svg width="84" height="84" viewBox="0 0 64 64" style={{ margin: "26px auto 6px", display: "block" }}>
+              <circle className="dt-ring" cx="32" cy="32" r="28" fill="none" stroke="#10B981" strokeWidth="4" strokeLinecap="round" />
+              <path className="dt-tick" d="M19 33l9 9 17-19" fill="none" stroke="#10B981" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <h3 className="dt-r" style={{ fontSize: 22, fontWeight: 800, margin: "8px 0 6px", animationDelay: ".9s", color: "var(--hd)" }}>Thank you{demoThanks.name ? `, ${demoThanks.name}` : ""}!</h3>
+            <p className="dt-r" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 18px 4px", animationDelay: "1.05s" }}>
+              Your demo login (e-mail, strong password and sign-in links) is being e-mailed to <b>{demoThanks.email}</b> right now. Please check your inbox.
+            </p>
+            <button className="ps-btn ps-primary dt-r" onClick={() => setDemoThanks(null)} style={{ margin: "18px 0 24px", animationDelay: "1.2s" }}>Done</button>
+          </div>
+        </div>
+      )}
       {sel && (() => {
         const charge = planCharge(sel);
         const free = !charge || charge.base === 0;
@@ -3790,10 +4390,10 @@ function PublicSite({ onSignIn }) {
               <div className="ps-mb">
                 <div className="ps-mbox">
                   {free ? (
-                    <p>The {sel.name} plan is free. No payment is needed. After you submit, we will email a one-time organisation registration link.</p>
+                    <p>The {sel.name} plan is free. No payment is needed. After you submit, we will email your login e-mail, a strong password and the partner link.</p>
                   ) : (
                     <>
-                      <p>You will pay <b style={{ color: "var(--hd)" }}>{inr(charge.total)}</b> {yearly ? "for the year" : "per month"} using Razorpay (UPI, Google Pay, cards and netbanking). After payment, we will email a one-time organisation registration link.</p>
+                      <p>You will pay <b style={{ color: "var(--hd)" }}>{inr(charge.total)}</b> {yearly ? "for the year" : "per month"} using Razorpay (UPI, Google Pay, cards and netbanking). After payment, we will email your login e-mail, a strong password and the partner link.</p>
                       <div className="ps-bill">
                         <span>{sel.name} · {yearly ? "Yearly" : "Monthly"}</span><span>{inr(charge.base)}</span>
                         <span>GST (18%)</span><span>{inr(charge.gst)}</span>
@@ -3804,13 +4404,13 @@ function PublicSite({ onSignIn }) {
                 </div>
                 {!done && (
                   <div className="ps-mbox">
-                    <label className="ps-label" style={{ marginTop: 0 }}>Email for your registration link</label>
+                    <label className="ps-label" style={{ marginTop: 0 }}>Email for your login details</label>
                     <input className="ps-input" type="email" value={payEmail} onChange={(e) => setPayEmail(e.target.value)} placeholder="you@company.com" />
                     {payMsg && !payMsg.ok && <p style={{ marginTop: 10, fontSize: 11, color: "var(--errc)" }}>{payMsg.t}</p>}
                     <div className="ps-row" style={{ justifyContent: "flex-end" }}>
                       <button className="ps-btn" onClick={closePlan}>Cancel</button>
                       <button className="ps-btn ps-primary" disabled={payBusy} onClick={continueToPayment}>
-                        {payBusy ? "Please wait…" : free ? "Send my registration link" : "Continue to payment"}
+                        {payBusy ? "Please wait…" : free ? "Send my login details" : "Continue to payment"}
                       </button>
                     </div>
                   </div>
@@ -3859,7 +4459,7 @@ function PublicSite({ onSignIn }) {
         </div>
         <div className="ps-flegal">
           <span>CIN U62099AP2026PTC124821 · GSTIN 37ABFCA2197M1Z7</span>
-          <span>© {new Date().getFullYear()} {companyName || brandName}. Developed by Alpha Auron.</span>
+          <span>© {new Date().getFullYear()} {COMPANY_NAME}. Developed by Alpha Auron.</span>
         </div>
       </footer>
     </div>
@@ -3875,7 +4475,11 @@ function IntroSplash({ onSkip }) {
       <div className="intro-grid" />
       <div className="intro-center">
         <div className="intro-mark">
-          <span>C</span>
+          <img
+            src={PRODUCT_LOGO}
+            alt="Auron CommissionOS"
+            style={{ position: "relative", zIndex: 2, width: "100%", height: "100%", objectFit: "cover", borderRadius: "inherit" }}
+          />
           <i className="intro-ring" />
           <i className="intro-ring intro-ring-2" />
         </div>
@@ -5311,9 +5915,10 @@ function ModuleAbout({ org, setActiveModule }) {
       </Card>
 
       <Card title="Workspace Administration" icon={Sliders}>
-        <div className="grid sm:grid-cols-3 gap-3">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
             ["messages", "Support Messaging", "Read the queries sent from Contact Us.", MessageSquare],
+            ["demos", "Request Demo", "Free demo requests and new subscribers - create logins and send credentials.", Sparkles],
             ["billing", "Subscription & Billing", "Edit the plan, billing cycle, price and access.", CreditCard],
             ["contact", "Contact Us", "Edit the contact details users see.", Phone],
           ].map(([id, t, d, Ico]) => (
@@ -5564,7 +6169,7 @@ export default function App() {
   }, []);
   // Supported portal addresses include #partner and the #patner alias for Partner login.
   useEffect(() => {
-    if (hash && hash !== "#admin" && hash !== "#employee" && hash !== "#manager" && hash !== "#partner" && hash !== "#patner") {
+    if (hash && hash !== "#admin" && hash !== "#owner" && hash !== "#demo" && hash !== "#employee" && hash !== "#partner" && hash !== "#patner") {
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
       setHash("");
     }
@@ -5579,22 +6184,31 @@ export default function App() {
   const loginMode =
     hash === "#partner" || hash === "#patner"
       ? "user"
-      : hash === "#admin"
+      : hash === "#owner" || hash === "#demo"
         ? "admin"
         : hash === "#employee"
           ? "employee"
-          : "manager"; // the first (default) login page is the Manager portal
+          : "manager"; // #admin (and the default) opens the Admin portal (manager login); the first (default) login page is the Manager portal
   const authRole = session ? session.role : null;
+  DEMO = isDemoUser(session);
   ACCESS = authRole || "admin"; // read by the data hooks: view-only users / employees cannot send changes
   const isAdmin = authRole === "admin";
   const isEmployee = authRole === "employee";
   const isPartner = authRole === "user"; // the non-admin "user" role is shown as "Partner"
-  const isManager = isAdmin && isManagerEmail(session?.email); // manager home page (About first)
+  const isManager = isAdmin && isManagerView(session?.email); // manager home page (About first)
   const currentUser = session
     ? {
       name: session.name,
       email: session.email,
-      role: isPartner ? "Partner" : session.roleLabel,
+      role: isDemoUser(session)
+        ? "Demo"
+        : isPartner
+        ? "Partner"
+        : isManager
+          ? "Manager"
+          : isAdmin
+            ? "Business Owner"
+            : session.roleLabel,
     }
     : { name: "", email: "", role: "" };
 
@@ -5709,6 +6323,40 @@ export default function App() {
   const loadWorkspace = useCallback(async () => {
     setLoadError("");
     try {
+      if (DEMO) {
+        // demo workspace: completely empty and view-only; nothing is read from or written to the real company data
+        hydrateOrg({
+          name: "Demo Organisation",
+          legalEntity: "Demo Organisation Pvt Ltd",
+          productName: "Auron CommissionOS",
+          currency: "INR (₹)",
+          fiscalYear: "FY 2026–2027 (Apr – Mar)",
+          industry: "Demo workspace",
+          address: "",
+          gstin: "",
+          pan: "",
+          teamRoles: {},
+        });
+        hydrateSubscription({ planId: "starter", status: "Active", billingCycle: "monthly", autoRenew: true });
+        const demoSample = demoSampleData();
+        hydrateDepartments(demoSample.departments);
+        hydrateUsers([]);
+        hydrateRolePermissions(seedData.rolePermissions || []);
+        hydrateEmployees([]);
+        hydratePolicies(demoSample.policies);
+        hydrateTransactions([]);
+        hydrateReversals(demoSample.reversals);
+        hydrateAdjustments([]);
+        hydrateStatements(demoSample.statements);
+        hydratePayouts([]);
+        hydrateDisputes([]);
+        hydrateBillingInvoices([]);
+        setCalcRuns([]);
+        setEngine({ results: [], exceptions: [] });
+        setAudit([]);
+        setDataReady(true);
+        return;
+      }
       const d = await api.get("/bootstrap");
       hydrateOrg(d.org);
       hydrateSubscription(d.subscription);
@@ -5746,6 +6394,12 @@ export default function App() {
   api
     .get("/auth/me")
     .then((r) => {
+      if (isDemoUser(r.user) && demoExpired(r.user)) {
+        tokenStore.clear(true);
+        setSession(null);
+        return;
+      }
+      DEMO = isDemoUser(r.user);
       setSession(r.user);
       loadWorkspace();
     })
@@ -5755,6 +6409,22 @@ export default function App() {
     })
     .finally(() => setBooting(false));
 }, [loadWorkspace]);
+
+// a demo login stops working after its last day, even while it is open
+useEffect(() => {
+  if (!isDemoUser(session)) return undefined;
+  const check = () => {
+    if (demoExpired(session)) {
+      tokenStore.clear(true);
+      setSession(null);
+      setDataReady(false);
+      notify(DEMO_ENDED_MSG, "error");
+    }
+  };
+  check();
+  const timer = setInterval(check, 60000);
+  return () => clearInterval(timer);
+}, [session]);
 
 // everybody who signs in sees the same workspace the admin sees (employees / users: read-only, see viewOnly.js)
 useEffect(() => {
@@ -5767,7 +6437,7 @@ const orgRef = useRef(org);
 orgRef.current = org;
 const brandSig = JSON.stringify(brandSnapshot(org));
 useEffect(() => {
-  if (!session || session.role !== "admin" || !dataReady) return undefined;
+  if (!session || session.role !== "admin" || !dataReady || isDemoUser(session)) return undefined;
   const snap = JSON.parse(brandSig);
   writeBrandCache(snap);
   const t = setTimeout(() => {
@@ -5842,9 +6512,11 @@ useEffect(() => {
   if (!session) return;
   const want =
     session.role === "admin"
-      ? isManagerEmail(session.email)
-        ? "#manager"
-        : "#admin"
+      ? isDemoUser(session)
+        ? "#demo"
+        : isManagerView(session.email)
+          ? "#admin"
+          : "#owner"
       : session.role === "employee"
         ? "#employee"
         : "#partner";
@@ -5872,8 +6544,8 @@ useEffect(() => {
   document.body.scrollTop = 0;
 }, [activeModule]);
 useEffect(
-  () => startViewOnlyGuard(mainRef.current, authRole || "admin"),
-  [authRole, dataReady, activeModule],
+  () => startViewOnlyGuard(mainRef.current, DEMO ? "user" : authRole || "admin"),
+  [authRole, dataReady, activeModule, session],
 );
 
 // invitation link (?invite=token)
@@ -5890,8 +6562,15 @@ const notify = (message, type = "success") => {
   setTimeout(() => setToast(null), 3500);
 };
 useEffect(() => {
+  const mark = () => {
+    window.__lastUserAct = Date.now();
+  };
+  ["click", "keydown", "submit", "change"].forEach((ev) => document.addEventListener(ev, mark, true));
+  return () => ["click", "keydown", "submit", "change"].forEach((ev) => document.removeEventListener(ev, mark, true));
+}, []);
+useEffect(() => {
   const onBlocked = () =>
-    notify("You have view-only access to this section.", "error");
+    notify(DEMO ? "This is a demo workspace - it is view-only, nothing can be changed." : "You have view-only access to this section.", "error");
   window.addEventListener("view-only-blocked", onBlocked);
   return () => window.removeEventListener("view-only-blocked", onBlocked);
 }, []);
@@ -5901,7 +6580,7 @@ useEffect(() => {
 useEffect(() => {
   if (!isManager) return undefined;
   const guarded =
-    activeModule === "billing" || activeModule === "contact" || activeModule === "messages";
+    activeModule === "billing" || activeModule === "contact" || activeModule === "messages" || activeModule === "demos";
   if (!guarded) return undefined;
   window.__ignoreAuthExpired = true;
   window.__managerGuardActive = true;
@@ -5932,21 +6611,60 @@ const applySession = (res) => {
   setActiveModule(
     res.user.role === "employee"
       ? "myprofile"
-      : isManagerEmail(res.user.email)
-        ? "org"
+      : isManagerView(res.user.email)
+        ? "messages"
         : "dashboard",
   );
   setMobileMenuOpen(false);
-  notify(`Signed in as ${res.user.name} (${res.user.roleLabel}).`);
+  notify(
+    `Signed in as ${res.user.name} (${res.user.role === "admin" && !isManagerView(res.user.email) ? "Business Owner" : isManagerView(res.user.email) ? "Manager" : res.user.roleLabel}).`,
+  );
+};
+const portalMismatch = (user, mode, path) => {
+  if (!user) return "";
+  const em = String(user.email || "").trim().toLowerCase();
+  const isManagerAcc = em === MANAGER_EMAIL;
+  const isAdminRole = user.role === "admin";
+  if (mode === "admin") {
+    if (isAdminRole && !isManagerAcc) return ""; // owner or demo login
+    if (isManagerAcc) return "This is the Business Owner / demo login. The manager signs in at #admin.";
+    if (user.role === "employee") return "This is the Business Owner / demo login. Employees sign in at #employee.";
+    return "This is the Business Owner / demo login. Subscribers and partners sign in at #partner.";
+  }
+  if (mode === "manager") {
+    if (isAdminRole && (isManagerAcc || path === "/auth/google")) return ""; // manager (Google sign-in keeps its own rule)
+    return "This is the Admin portal for the manager. Business owners and demo users sign in at #owner.";
+  }
+  if (mode === "user") {
+    if (user.role === "user") return "";
+    if (user.role === "employee") return "This is the Partner login. Employees sign in at #employee.";
+    return isManagerAcc ? "This is the Partner login. The manager signs in at #admin." : "This is the Partner login. Business owners and demo users sign in at #owner.";
+  }
+  if (mode === "employee") {
+    if (user.role === "employee") return "";
+    return user.role === "user" ? "This is the Employee login. Subscribers and partners sign in at #partner." : "This is the Employee login. Business owners and demo users sign in at #owner, the manager at #admin.";
+  }
+  return "";
 };
 const authCall = async (path, body) => {
   try {
-    applySession(
-      await api.post(path, {
-        ...body,
-        portal: loginMode === "manager" ? "admin" : loginMode,
-      }),
-    );
+    const r = await api.post(path, {
+      ...body,
+      portal: loginMode === "manager" ? "admin" : loginMode,
+    });
+    if (r && r.user && isDemoUser(r.user) && demoExpired(r.user)) {
+      return { ok: false, error: DEMO_ENDED_MSG };
+    }
+    const em = (r && r.user && r.user.email) || body.email;
+    // every address takes only its own people:
+    //   #owner (home Sign in) -> Business Owner + demo logins | #admin -> the manager | #partner -> subscribers / partners | #employee -> employees
+    const portalError = portalMismatch(r && r.user, loginMode, path);
+    if (portalError) return { ok: false, error: portalError };
+    if (r && r.user && r.user.role === "admin") {
+      if (loginMode === "manager" && path === "/auth/google") markAdminPortalEmail(em, true);
+      else if (loginMode === "admin") markAdminPortalEmail(em, false);
+    }
+    applySession(r);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -6088,18 +6806,19 @@ if (booting) return <SplashScreen text="Checking your session…" />;
 if (!session && !introDone)
   return <IntroSplash onSkip={() => setIntroDone(true)} />;
 
-// public home page when the address has no #portal (localhost:5179/). Its profile icon opens the Partner login.
-// localhost:5179/#manager opens the Manager login directly.
+// public home page when the address has no #portal (localhost:5179/). Its Sign in / profile buttons open the Business Owner login.
+// localhost:5179/#admin opens the Admin login; #owner opens the Business Owner login.
 if (!session && hash === "")
   return (
     <PublicSite
       onSignIn={() => {
+        LOGIN_FROM_HOME = true;
         try {
-          window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#partner`);
+          window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#owner`);
         } catch (err) {
           /* ignore */
         }
-        setHash("#partner");
+        setHash("#owner");
       }}
     />
   );
@@ -6142,7 +6861,7 @@ const coreItems = [
   {
     id: "org",
     label: isPartner ? "My Organisation" : "Organisation Settings",
-    badge: isPartner ? "" : "Admin",
+    badge: isPartner ? "" : "Owner",
     icon: Building2,
     roles: ["admin", "user"],
   },
@@ -6267,7 +6986,7 @@ const navGroupsBase = [
   {
     title: "Workspace Administration",
     items: [
-      ...(isAdmin && !isManager
+      ...(isAdmin && !isManager && !isDemoUser(session)
         ? [
           {
             id: "access",
@@ -6277,13 +6996,23 @@ const navGroupsBase = [
           },
         ]
         : []),
-      ...(isAdmin
+      ...(isAdmin && !isDemoUser(session)
         ? [
           {
             id: "messages",
             label: isManager ? "Support Messaging" : "Support Messages",
             badge: "Inbox",
             icon: MessageSquare,
+          },
+        ]
+        : []),
+      ...(isManager
+        ? [
+          {
+            id: "demos",
+            label: "Request Demo",
+            badge: "Demo",
+            icon: Sparkles,
           },
         ]
         : []),
@@ -6312,7 +7041,9 @@ const navGroupsBase = [
 ].filter((g) => g.items.length > 0);
 
 // manager sees the same menu as the admin: Core Incentive Operations first, Workspace Administration below it
-const navGroups = navGroupsBase;
+const navGroups = isManager
+  ? navGroupsBase.filter((g) => g.title === "Workspace Administration")
+  : navGroupsBase;
 
 const allNavItems = navGroups.flatMap((g) => g.items);
 
@@ -6346,7 +7077,7 @@ const current = allNavItems.some((n) => n.id === activeModule) || activeModule =
   : isEmployee
     ? "myprofile"
     : isManager
-      ? "org"
+      ? "messages"
       : "dashboard";
 
 // a module that needs a higher plan than the one subscribed
@@ -6365,9 +7096,11 @@ const renderBrandMark = () => {
     );
   }
   return (
-    <div className="w-9 h-9 rounded-xl shadow-md shrink-0 overflow-hidden">
-      <AuronMark size={36} />
-    </div>
+    <img
+      src={PRODUCT_LOGO}
+      alt="Company logo"
+      className="w-9 h-9 rounded-xl object-cover shadow-md shrink-0"
+    />
   );
 };
 
@@ -6407,7 +7140,11 @@ return (
       {/* Dynamic Brand Header */}
       <div className="p-4 border-b border-white/10 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          {renderBrandMark()}
+          <img
+            src={PRODUCT_LOGO}
+            alt="Auron CommissionOS"
+            className="w-9 h-9 rounded-xl object-cover border border-white/20 shadow-sm shrink-0"
+          />
           <div className="min-w-0">
             <div className="text-sm font-bold text-white truncate tracking-tight">
               {brandLabel(org)}
@@ -6496,6 +7233,9 @@ return (
             <div className="text-[11px] text-slate-400 truncate">
               {session?.email || currentUser.email || ""}
             </div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-amber-300 truncate">
+              {currentUser.role}
+            </div>
           </div>
           <span
             className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
@@ -6503,26 +7243,24 @@ return (
           />
         </div>
 
-        {!isEmployee && !isPartner && (
-          <button
-            onClick={() => setActiveModule("billing")}
-            className="w-full p-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 flex items-center justify-between text-left transition"
-          >
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-blue-200 font-semibold">
-                SaaS Subscription
-              </div>
-              <div className="text-xs font-bold text-white">
-                {activePlan.name} Plan (
-                {subscription.billingCycle === "annual"
-                  ? "Annual"
-                  : "Monthly"}
-                )
-              </div>
-            </div>
-            <Crown className="w-4 h-4 text-amber-300 shrink-0" />
-          </button>
-        )}
+      {isAdmin && !isManager && (
+        <button
+          type="button"
+          onClick={() => setActiveModule("billing")}
+          className="w-full flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left transition"
+        >
+          <span className="min-w-0">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              SaaS Subscription
+            </span>
+            <span className="block text-xs font-extrabold text-white truncate">
+              {activePlan.name} Plan (
+              {subscription.billingCycle === "annual" ? "Annual" : "Monthly"})
+            </span>
+          </span>
+          <Crown className="w-4 h-4 text-amber-300 shrink-0" />
+        </button>
+      )}
 
         <div className="flex items-center justify-between text-[11px] text-slate-300 px-1">
           <span>
@@ -6548,13 +7286,14 @@ return (
             <Menu className="w-5 h-5" />
           </button>
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="hidden sm:flex items-center gap-2 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
-              {renderBrandMark()}
-              <span className="text-xs font-bold text-slate-800 truncate max-w-[180px]">
-                {org.name}
-              </span>
-            </div>
-            <ChevronRight className="hidden sm:block w-4 h-4 text-slate-400 shrink-0" />
+            {current !== "org" && (
+              <>
+                <div className="hidden sm:flex items-center gap-2 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+                  {renderBrandMark()}
+                </div>
+                <ChevronRight className="hidden sm:block w-4 h-4 text-slate-400 shrink-0" />
+              </>
+            )}
             <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
               {current === "account"
                 ? "My Profile"
@@ -6672,6 +7411,19 @@ return (
         className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto"
         onClick={highlightClickedRow}
       >
+        {isDemoUser(session) && (
+          <style>{`main[data-module] [data-allow~="user"]:not(.demo-keep):not(.demo-keep *), main[data-module] [data-allow~="employee"]:not(.demo-keep):not(.demo-keep *) { display: none !important; }`}</style>
+        )}
+        {isDemoUser(session) && (
+          <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <b className="uppercase tracking-wide">Demo workspace</b>
+            <span>This is a view-only demo with a few sample (invented) examples. It contains no company data, and nothing you enter is saved.</span>
+            {(() => {
+              const m = String(session.name || "").match(DEMO_NAME_RE);
+              return m && m[1] ? <span className="ml-auto font-bold">Your demo is valid till {m[1]}</span> : null;
+            })()}
+          </div>
+        )}
         <div key={current} className="anim-module">
           {current === "audit" && (
             <ModuleAuditHistory audit={audit} org={org} />
@@ -6680,6 +7432,7 @@ return (
             <ModuleAbout org={org} setActiveModule={setActiveModule} />
           )}
           {current === "messages" && <ModuleMessages notify={notify} />}
+          {current === "demos" && isManager && <ModuleDemoRequests notify={notify} session={session} />}
           {current === "myprofile" && (
             <ModuleMyProfile
               session={session}
@@ -6783,6 +7536,8 @@ return (
                   />
                 ) : null
               }
+              canUploadQr={isManager}
+              canViewPayments={isManager}
               notify={notify}
             />
           )}
@@ -6872,7 +7627,7 @@ return (
           {current === "approvals" && !planLock && (
             <ModuleApprovals
               transactionsTotal={scoped.transactions.length}
-              statements={scoped.statements}
+              statements={DEMO ? [] : scoped.statements}
               setStatements={setStatements}
               payouts={scoped.payouts}
               setPayouts={setPayouts}
@@ -7088,6 +7843,172 @@ function AdminDataBackupCard({ notify }) {
   );
 }
 
+// Organisation Settings > Team Roles: Admin, Finance Manager, Sales Manager, Sales Person and Referral Person
+const TEAM_ROLES = [
+  ["admin", "Admin", "Runs the workspace day to day and manages settings."],
+  ["finance_manager", "Finance Manager", "Reviews exceptions, approves payouts and reconciles payments."],
+  ["sales_manager", "Sales Manager", "Reviews the team's sales and commission before sign-off."],
+  ["sales_person", "Sales Person", "Records own sales and earns commission."],
+  ["referral_person", "Referral Person", "Refers customers and earns referral commission."],
+];
+function TeamRolesPanel({ org, setOrg, notify, sectionCard, inputCls }) {
+  const roles = org.teamRoles || {};
+  const allRoles = [
+    ...TEAM_ROLES,
+    ...((org.customRoles || []).map((r) => [r.key, r.label, r.desc || "Custom role.", true])),
+  ];
+  const [newRole, setNewRole] = useState({ label: "", desc: "" });
+  const addRole = () => {
+    const label = String(newRole.label || "").trim();
+    if (!label) return notify("Enter the role name.", "error");
+    if (allRoles.some((r) => r[1].toLowerCase() === label.toLowerCase()))
+      return notify("That role already exists.", "error");
+    setOrg((prev) => ({
+      ...prev,
+      customRoles: [...(prev.customRoles || []), { key: `custom_${Date.now()}`, label, desc: String(newRole.desc || "").trim() }],
+    }));
+    setNewRole({ label: "", desc: "" });
+    notify(`${label} role added.`);
+    return undefined;
+  };
+  const removeRole = (key) => {
+    setOrg((prev) => {
+      const tr = { ...(prev.teamRoles || {}) };
+      delete tr[key];
+      return { ...prev, customRoles: (prev.customRoles || []).filter((r) => r.key !== key), teamRoles: tr };
+    });
+    notify("Role removed.");
+  };
+  const [draft, setDraft] = useState({});
+  const addMember = (key) => {
+    const d = draft[key] || {};
+    const name = String(d.name || "").trim();
+    const email = String(d.email || "").trim();
+    if (!name) return notify("Enter the person's name.", "error");
+    if (email && !/^\S+@\S+\.\S+$/.test(email)) return notify("Enter a valid e-mail address.", "error");
+    setOrg((prev) => {
+      const cur = (prev.teamRoles || {})[key] || [];
+      return {
+        ...prev,
+        teamRoles: { ...(prev.teamRoles || {}), [key]: [...cur, { id: `${key}-${Date.now()}`, name, email }] },
+      };
+    });
+    setDraft((p) => ({ ...p, [key]: { name: "", email: "" } }));
+    notify(`${name} added.`);
+    return undefined;
+  };
+  const removeMember = (key, id) => {
+    setOrg((prev) => ({
+      ...prev,
+      teamRoles: { ...(prev.teamRoles || {}), [key]: ((prev.teamRoles || {})[key] || []).filter((m) => m.id !== id) },
+    }));
+    notify("Removed.");
+  };
+  return (
+    <div className="space-y-5">
+      <fieldset disabled={DEMO} className="m-0 p-0 border-0 min-w-0 space-y-5">
+      <div className={sectionCard}>
+        <h3 className="text-base font-bold text-slate-900">Team Roles</h3>
+        <p className="text-xs text-slate-500">
+          Keep track of who holds each business role: Admin, Finance Manager, Sales Manager, Sales Person and Referral Person. You can also add your own roles.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_2fr_auto] gap-2 mt-4">
+          <input
+            className={inputCls}
+            placeholder="New role name"
+            value={newRole.label}
+            onChange={(e) => setNewRole({ ...newRole, label: e.target.value })}
+          />
+          <input
+            className={inputCls}
+            placeholder="What this role does (optional)"
+            value={newRole.desc}
+            onChange={(e) => setNewRole({ ...newRole, desc: e.target.value })}
+          />
+          <button
+            type="button"
+            onClick={addRole}
+            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold whitespace-nowrap"
+          >
+            Add Role
+          </button>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        {allRoles.map(([key, label, desc, custom]) => {
+          const list = roles[key] || [];
+          const d = draft[key] || { name: "", email: "" };
+          return (
+            <div key={key} className={`${sectionCard} space-y-3`}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-extrabold text-slate-900">{label}</h4>
+                  <p className="text-[11px] text-slate-500">{desc}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{list.length}</span>
+                  {custom && (
+                    <button
+                      type="button"
+                      onClick={() => removeRole(key)}
+                      className="text-[11px] font-bold text-rose-600 hover:underline"
+                    >
+                      Delete role
+                    </button>
+                  )}
+                </div>
+              </div>
+              {list.length === 0 ? (
+                <p className="text-xs text-slate-400">No one added yet.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 border border-slate-100 rounded-xl">
+                  {list.map((m) => (
+                    <li key={m.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">{m.name}</div>
+                        <div className="text-[11px] text-slate-500 truncate">{m.email || "—"}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeMember(key, m.id)}
+                        className="text-[11px] font-bold text-rose-600 hover:underline shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                <input
+                  className={inputCls}
+                  placeholder="Name"
+                  value={d.name}
+                  onChange={(e) => setDraft((p) => ({ ...p, [key]: { ...d, name: e.target.value } }))}
+                />
+                <input
+                  className={inputCls}
+                  placeholder="E-mail (optional)"
+                  value={d.email}
+                  onChange={(e) => setDraft((p) => ({ ...p, [key]: { ...d, email: e.target.value } }))}
+                />
+                <button
+                  type="button"
+                  onClick={() => addMember(key)}
+                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold whitespace-nowrap"
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      </fieldset>
+    </div>
+  );
+}
+
 function ModuleOrgSettings({
   org,
   setOrg,
@@ -7115,6 +8036,7 @@ function ModuleOrgSettings({
     password: "",
   });
   const [tab, setTab] = useState("profile");
+  const [deptName, setDeptName] = useState("");
   const fileRef = useRef(null);
 
   const handleLogoUpload = (e) => {
@@ -7268,11 +8190,17 @@ function ModuleOrgSettings({
     { id: "rules", label: "Calculation Rules", icon: Calculator },
     { id: "teams", label: "Teams", icon: Layers },
     { id: "users", label: "Users & Invites", icon: Users },
+    { id: "roles", label: "Team Roles", icon: UserCheck },
+    { id: "dept", label: "Add Department", icon: Layers },
     { id: "permissions", label: "Permissions", icon: Shield },
     { id: "data", label: "Data & Backup", icon: Download },
   ];
   // partners only see the Company Profile tab
-  const tabs = isPartner ? allTabs.filter((t) => t.id === "profile") : allTabs;
+  const tabs = isPartner
+    ? allTabs.filter((t) => t.id === "profile")
+    : DEMO
+      ? allTabs.filter((t) => t.id !== "users" && t.id !== "data")
+      : allTabs;
   const monogram = (form.name || "Org")
     .split(" ")
     .slice(0, 2)
@@ -7323,7 +8251,7 @@ function ModuleOrgSettings({
               {monogram}
             </div>
           )}
-          <div className="min-w-0">
+<div className="min-w-0">
             <h2 className="text-xl font-extrabold tracking-tight truncate">
               {form.name}
             </h2>
@@ -7362,8 +8290,9 @@ function ModuleOrgSettings({
               <button
                 key={t.id}
                 type="button"
+                data-allow={DEMO && t.id === "dept" ? "user" : undefined}
                 onClick={() => setTab(t.id)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${tab === t.id
+                className={`${DEMO && t.id === "dept" ? "demo-keep " : ""}flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${tab === t.id
                   ? "bg-blue-600 text-white shadow-sm"
                   : "text-slate-600 hover:bg-slate-100"
                   }`}
@@ -7839,6 +8768,80 @@ function ModuleOrgSettings({
             ))}
           </div>
         </div>
+      )}
+
+      {tab === "dept" && (
+        <div className={`${sectionCard} space-y-5`}>
+          <div>
+            <h3 className="text-base font-bold text-slate-900">Add Department</h3>
+            <p className="text-xs text-slate-500">
+              Departments added here show up in Employees &amp; Partners → Assign Department.
+            </p>
+          </div>
+          <form
+            data-allow={DEMO ? "user" : undefined}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (DEMO) {
+                setDeptName("");
+                return notify("Demo workspace: this is only a preview, nothing was saved.", "error");
+              }
+              const name = deptName.trim();
+              if (!name) return notify("Enter the department name.", "error");
+              if (departments.some((d) => String(d.name).toLowerCase() === name.toLowerCase()))
+                return notify("That department already exists.", "error");
+              setDepartments((prev) => [
+                ...prev,
+                { id: `DEPT${Date.now()}`, name, head: "Unassigned", members: 1, budgetTarget: "₹10,00,000" },
+              ]);
+              setDeptName("");
+              notify(`Department "${name}" added.`);
+              return undefined;
+            }}
+            className="demo-keep flex flex-col sm:flex-row gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200"
+          >
+            <input
+              type="text"
+              placeholder={DEMO ? "Demo preview - cannot be filled in" : "Department name"}
+              value={deptName}
+              disabled={DEMO}
+              onChange={(e) => setDeptName(e.target.value)}
+              className={`${inputCls} flex-1 ${DEMO ? "opacity-60 cursor-not-allowed" : ""}`}
+            />
+            <button
+              type="submit"
+              disabled={DEMO}
+              className={`rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-5 py-2.5 whitespace-nowrap ${DEMO ? "opacity-60 cursor-not-allowed" : ""}`}
+            >
+              + Add Department
+            </button>
+          </form>
+          <div className="flex flex-wrap gap-2">
+            {departments.map((d) => (
+              <span
+                key={d.id}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-100 text-xs font-semibold text-slate-800"
+              >
+                {d.name}
+                <button
+                  type="button"
+                  title="Remove department"
+                  onClick={() => {
+                    setDepartments((prev) => prev.filter((x) => x.id !== d.id));
+                    notify(`Department "${d.name}" removed.`);
+                  }}
+                  className="text-rose-600 font-bold hover:text-rose-800"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "roles" && (
+        <TeamRolesPanel org={org} setOrg={setOrg} notify={notify} sectionCard={sectionCard} inputCls={inputCls} />
       )}
 
       {tab === "users" && (
@@ -8689,7 +9692,7 @@ function CheckoutModal({
   );
 }
 
-function PaymentQrCard({ org, setOrg, isAdmin, notify }) {
+function PaymentQrCard({ org, setOrg, canUpload, notify }) {
   const fileRef = useRef(null);
   const qr = org.paymentQrDataUrl || "";
   const onFile = (e) => {
@@ -8710,7 +9713,6 @@ function PaymentQrCard({ org, setOrg, isAdmin, notify }) {
     reader.readAsDataURL(file);
     return undefined;
   };
-  if (!isAdmin && !qr) return null;
   return (
     <div
       data-allow="all"
@@ -8723,7 +9725,7 @@ function PaymentQrCard({ org, setOrg, isAdmin, notify }) {
           </div>
           <h3 className="text-base font-extrabold">Scan the QR code to pay</h3>
         </div>
-        {isAdmin && (
+        {canUpload && (
           <div className="flex gap-2">
             <input
               ref={fileRef}
@@ -9084,7 +10086,7 @@ function ModuleSubscriptionBilling({
   org,
   subscription,
   setSubscription,
-  billingInvoices,
+  billingInvoices: allInvoices,
   setBillingInvoices,
   usersCount,
   transactionsCount,
@@ -9095,8 +10097,17 @@ function ModuleSubscriptionBilling({
   accessLevel = "admin",
   setOrg = () => { },
   editSlot = null,
+  canUploadQr = false,
+  canViewPayments = false,
   notify,
 }) {
+  const billingInvoices = canViewPayments
+    ? allInvoices || []
+    : (allInvoices || []).filter(
+        (inv) =>
+          String(inv.payerEmail || "").trim().toLowerCase() ===
+          String(currentUserEmail || "").trim().toLowerCase(),
+      );
   const isAdmin = accessLevel === "admin";
   // admin: the saved billing cycle. view-only users can still pick monthly / annual before they pay (kept in the page only)
   const [localCycle, setLocalCycle] = useState("monthly");
@@ -9511,12 +10522,8 @@ function ModuleSubscriptionBilling({
         </div>
       </div>
 
-      <PaymentQrCard
-        org={org}
-        setOrg={setOrg}
-        isAdmin={isAdmin}
-        notify={notify}
-      />
+
+      <PaymentQrCard org={org} setOrg={setOrg} canUpload={canUploadQr} notify={notify} />
 
       {/* Payments summary (admin sees everybody's payments, a user only their own) */}
       {(() => {
@@ -9527,7 +10534,7 @@ function ModuleSubscriptionBilling({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               [
-                isAdmin ? "Total Collected" : "Total Paid",
+                canViewPayments ? "Total Collected" : "Total Paid",
                 formatINR(collected),
                 "text-red-700 bg-red-50",
               ],
@@ -9566,7 +10573,7 @@ function ModuleSubscriptionBilling({
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              {isAdmin
+              {canViewPayments
                 ? "Payments Received & GST Invoices"
                 : "My Payments & GST Invoices"}
             </h3>
@@ -9715,7 +10722,6 @@ function ModuleSubscriptionBilling({
           </table>
         </div>
       </div>
-
       {checkoutPlan && (
         <PlanCheckout
           plan={checkoutPlan}
@@ -10705,7 +11711,7 @@ function ModuleEmployees({
   const [form, setForm] = useState(emptyForm);
 
   const nextRecordId = (type) => {
-    const prefix = type === "Partner" ? "PRT" : "EMP";
+    const prefix = type === "Partner" ? "PRT" : type === "Manager" ? "MGR" : "EMP";
     const nums = employees
       .filter((x) => String(x.id).startsWith(prefix))
       .map((x) => parseInt(String(x.id).replace(/\D/g, ""), 10) || 0);
@@ -10726,6 +11732,12 @@ function ModuleEmployees({
 
   const handleSave = (e) => {
     e.preventDefault();
+    if (DEMO) {
+      // the demo lets people fill the form in, but nothing is ever saved
+      notify("Demo workspace: this is only a preview, nothing was saved.", "error");
+      setModalOpen(false);
+      return;
+    }
     const chosenPlan = policies.find((p) => p.id === form.planId);
     const updatedRecord = {
       ...form,
@@ -10768,14 +11780,15 @@ function ModuleEmployees({
       e.department.toLowerCase().includes(search.toLowerCase()),
   );
 
-  const employeeRows = filtered.filter((e) => e.type !== "Partner");
+  const employeeRows = filtered.filter((e) => e.type !== "Partner" && e.type !== "Manager");
+  const managerRows = filtered.filter((e) => e.type === "Manager");
   const partnerRows = filtered.filter((e) => e.type === "Partner");
 
   const renderTable = (list, kind) => (
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-white">
           <h3 className="text-sm font-extrabold text-slate-900">
-            {kind === "Partner" ? "Partners" : "Employees"}
+            {kind === "Partner" ? "Partners" : kind === "Manager" ? "Managers" : "Employees"}
           </h3>
           <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
             {list.length}
@@ -10930,14 +11943,21 @@ function ModuleEmployees({
           <button
             data-allow="user"
             onClick={() => openAdd("Employee")}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs"
+            className="demo-keep px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs"
           >
             <Plus className="w-4 h-4" /> Add Employee
           </button>
           <button
             data-allow="user"
+            onClick={() => openAdd("Manager")}
+            className="demo-keep px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs"
+          >
+            <Plus className="w-4 h-4" /> Add Manager
+          </button>
+          <button
+            data-allow="user"
             onClick={() => openAdd("Partner")}
-            className="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs"
+            className="demo-keep px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs"
           >
             <Plus className="w-4 h-4" /> Add Partner
           </button>
@@ -10946,6 +11966,8 @@ function ModuleEmployees({
       </div>
 
       {renderTable(employeeRows, "Employee")}
+
+      {renderTable(managerRows, "Manager")}
 
       {renderTable(partnerRows, "Partner")}
 
@@ -11071,7 +12093,7 @@ function ModuleEmployees({
           <form
             data-allow="user"
             onSubmit={handleSave}
-            className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="demo-keep bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-900">
@@ -11086,7 +12108,7 @@ function ModuleEmployees({
 
             {!editingEmp && (
               <div className="flex gap-2 p-1 rounded-xl bg-slate-100 text-xs font-bold">
-                {["Employee", "Partner"].map((t) => (
+                {["Employee", "Manager", "Partner"].map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -11101,6 +12123,7 @@ function ModuleEmployees({
               </div>
             )}
 
+            <fieldset disabled={DEMO} className="m-0 p-0 border-0 min-w-0">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
@@ -11150,19 +12173,20 @@ function ModuleEmployees({
                 <label className="font-semibold text-slate-700 block mb-1">
                   Assign Department
                 </label>
-                <select
+                <input
+                  list="dept-options"
+                  placeholder="Type or pick a department"
                   value={form.department}
                   onChange={(e) =>
                     setForm({ ...form, department: e.target.value })
                   }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
-                >
+                />
+                <datalist id="dept-options">
                   {departments.map((d) => (
-                    <option key={d.id} value={d.name}>
-                      {d.name}
-                    </option>
+                    <option key={d.id} value={d.name} />
                   ))}
-                </select>
+                </datalist>
               </div>
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
@@ -11252,6 +12276,7 @@ function ModuleEmployees({
                 </select>
               </div>
             </div>
+            </fieldset>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
@@ -11261,12 +12286,16 @@ function ModuleEmployees({
               >
                 Cancel
               </button>
+              {DEMO ? (
+                <span className="px-3 py-2 text-[11px] font-semibold text-amber-700">Demo preview: fields cannot be filled in or saved.</span>
+              ) : (
               <button
                 type="submit"
                 className="px-5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold"
               >
                 Save Record
               </button>
+              )}
             </div>
           </form>
         </div>
@@ -11283,6 +12312,7 @@ function ModulePolicies({ policies, setPolicies, canManage = true, hideLiveCalc 
   const [simSales, setSimSales] = useState(400000);
   const [simCount, setSimCount] = useState(10);
   const [simProduct, setSimProduct] = useState("Product A");
+  const [simManual, setSimManual] = useState(false); // Product SKU typed by hand instead of picked from the list
   const [versionModalPolicy, setVersionModalPolicy] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingPolicyId, setEditingPolicyId] = useState(null);
@@ -11460,6 +12490,15 @@ function ModulePolicies({ policies, setPolicies, canManage = true, hideLiveCalc 
     simProduct,
   );
 
+  if (DEMO) {
+    // demo: no policy list, no catalogue - only the live calculation
+    return (
+      <div className="space-y-6">
+        <PolicyInsights policies={policies} liveOnly />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0A0A0B] via-[#3B0D0D] to-[#DC2626] text-white p-7 shadow-lg">
@@ -11505,7 +12544,7 @@ function ModulePolicies({ policies, setPolicies, canManage = true, hideLiveCalc 
       </div>
 
       {/* Live Policy Simulator */}
-      <div className="bg-gradient-to-r from-[#0A0A0B] via-[#450D0D] to-[#0A0A0B] text-white rounded-2xl p-6 shadow-md border border-slate-800">
+      <div data-allow="all" className="bg-gradient-to-r from-[#0A0A0B] via-[#450D0D] to-[#0A0A0B] text-white rounded-2xl p-6 shadow-md border border-slate-800">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div className="flex items-center gap-2">
             <Calculator className="w-5 h-5 text-emerald-400" />
@@ -11562,21 +12601,47 @@ function ModulePolicies({ policies, setPolicies, canManage = true, hideLiveCalc 
                 className="w-full rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-xs text-white"
               />
             ) : (
-              <select
-                value={simProduct}
-                onChange={(e) => setSimProduct(e.target.value)}
-                className="w-full rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-xs text-white"
-              >
-                <option value="Product A" className="text-slate-900">
-                  Product A (3%)
-                </option>
-                <option value="Product B" className="text-slate-900">
-                  Product B (5%)
-                </option>
-                <option value="Product C" className="text-slate-900">
-                  Product C (8%)
-                </option>
-              </select>
+              <>
+                <select
+                  value={simManual ? "__manual__" : simProduct}
+                  onChange={(e) => {
+                    if (e.target.value === "__manual__") {
+                      setSimManual(true);
+                      setSimProduct("");
+                    } else {
+                      setSimManual(false);
+                      setSimProduct(e.target.value);
+                    }
+                  }}
+                  className="w-full rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-xs text-white"
+                >
+                  {(selectedPolicy?.productRates?.length
+                    ? selectedPolicy.productRates
+                    : [
+                      { product: "Product A", rate: 3 },
+                      { product: "Product B", rate: 5 },
+                      { product: "Product C", rate: 8 },
+                    ]
+                  ).map((pr) => (
+                    <option key={pr.product} value={pr.product} className="text-slate-900">
+                      {pr.product} ({pr.rate}%)
+                    </option>
+                  ))}
+                  <option value="__manual__" className="text-slate-900">
+                    Other — type the SKU manually…
+                  </option>
+                </select>
+                {simManual && (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={simProduct}
+                    onChange={(e) => setSimProduct(e.target.value)}
+                    placeholder="Type the product SKU, e.g. SKU-1024"
+                    className="mt-1.5 w-full rounded-xl bg-white/10 border border-white/20 px-3 py-2 text-xs text-white placeholder:text-slate-400"
+                  />
+                )}
+              </>
             )}
           </div>
           <div className="p-3.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40">
@@ -12328,6 +13393,8 @@ function ModuleTransactions({
           >
             1. Manual Entry Form
           </button>
+          {!DEMO && (
+          <>
           <button
             onClick={() => {
               if (!planAtLeast("growth")) {
@@ -12360,6 +13427,8 @@ function ModuleTransactions({
           >
             {planAtLeast("growth") ? "" : "🔒 "}3. Excel (.xlsx) Import Wizard
           </button>
+          </>
+          )}
         </div>
 
         {entryMode === "table" && (
@@ -12818,6 +13887,10 @@ function ModuleCalculator({
 
   // the calculation runs on the server (POST /api/engine/run) using the policies stored in PostgreSQL
   const runCalculation = async () => {
+    if (DEMO) {
+      notify("This is a demo workspace — add employees, policies and sales first. The live calculation is switched off here.", "error");
+      return;
+    }
     setRunning(true);
     // popup opens immediately (processing), then flips to success / failed like a payment screen
     setResultPopup({ phase: "processing" });
@@ -13153,7 +14226,8 @@ function ModuleCalculator({
       {/* HOW THE ENGINE WORKS */}
       <EngineSteps />
 
-      {/* POLICY REFERENCE */}
+      {/* POLICY REFERENCE (hidden in the demo) */}
+      {!DEMO && (
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
         <BlockHeader
           num="i"
@@ -13224,6 +14298,7 @@ function ModuleCalculator({
           })}
         </div>
       </div>
+      )}
 
       {/* BLOCK 2: RUN SUMMARY */}
       {results.length > 0 && (
@@ -13620,8 +14695,9 @@ function ModuleReversals({
         <form
           data-allow="employee user"
           onSubmit={handleRecordReversal}
-          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4 text-xs"
+          className="demo-keep bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4 text-xs"
         >
+          <fieldset disabled={DEMO} className="m-0 p-0 border-0 min-w-0 space-y-4">
           <h3 className="text-base font-bold text-slate-900">
             Record Full Refund, Partial Refund or Cancellation
           </h3>
@@ -13726,10 +14802,12 @@ function ModuleReversals({
           >
             Calculate & Record Commission Reversal
           </button>
+          </fieldset>
         </form>
 
       </div>
 
+      {!DEMO && (
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
         <h3 className="text-base font-bold text-slate-900 mb-3">
           Reversal & Clawback History
@@ -13777,6 +14855,7 @@ function ModuleReversals({
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 }

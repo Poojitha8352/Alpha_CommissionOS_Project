@@ -105,6 +105,7 @@ function createApp() {
   app.use("/api", require("./routes/engine"));
   app.use("/api", require("./routes/billing"));
   app.use("/api", require("./routes/access"));
+  app.use("/api", require("./routes/credentials")); // POST /api/admin/send-credentials (demo / subscriber login details by e-mail)
   app.use("/api", require("./routes/backup"));
   app.use("/api", require("./routes/collections"));
 
