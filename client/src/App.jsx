@@ -1153,7 +1153,7 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
       icon: Briefcase,
     },
     admin: {
-      title: LOGIN_FROM_HOME ? "Sign up / in" : "BUSINESS OWNER PORTAL",
+      title: LOGIN_FROM_HOME ? "Sign in" : "BUSINESS OWNER PORTAL",
       sub: LOGIN_FROM_HOME ? "Sign in with your e-mail and password to open your workspace." : "Full access — manage users, data, settings and approvals.",
       badge: "bg-rose-100 text-rose-700",
       icon: ShieldCheck,
@@ -1187,7 +1187,7 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
       mode === "manager" &&
       (!isManagerEmail(form.email) || form.password !== MANAGER_PASSWORD)
     )
-      return setError("Invalid manager e-mail or password.");
+      return setError("Invalid admin e-mail or password.");
     setError("");
     setBusy(true);
     const payload = { ...form, name: form.name.trim() || form.email.split("@")[0] };
@@ -1258,18 +1258,20 @@ function LoginPage({ mode, authConfig, onSignIn, onRegister, onGoogle }) {
                   <Icon className="w-6 h-6" />
                 </div>
                 <div>
+                  {!(LOGIN_FROM_HOME && mode === "admin") && (
                   <span
                     className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${meta.badge}`}
                   >
                     {mode === "manager"
-                      ? "Manager"
-                      : mode === "admin"
                       ? "Admin"
+                      : mode === "admin"
+                      ? "Business Owner"
                       : mode === "employee"
                         ? "Employee"
                         : "Partner"}{" "}
                     login
                   </span>
+                  )}
                   <h2 className="text-xl font-extrabold text-slate-900 mt-1">
                     {meta.title}
                   </h2>
@@ -2393,6 +2395,13 @@ function ModuleDemoRequests({ notify, session }) {
   const [accepted, setAccepted] = useState(readDemoAccepted);
   const [busy, setBusy] = useState("");
   const [demoDays, setDemoDays] = useState(7);
+  const [sentIds, setSentIds] = useState({}); // requests whose credentials were e-mailed (button shows "Sent")
+  const [sendingId, setSendingId] = useState("");
+  const [sentPopup, setSentPopup] = useState(null); // { email } -> "credentials sent" popup
+  const markSent = (m) => {
+    setSentIds((p) => ({ ...p, [m.id]: true }));
+    setSentPopup({ email: String(m.email || "").trim() });
+  };
   const load = useCallback(async () => {
     window.__ignoreAuthExpired = true;
     try {
@@ -2502,7 +2511,7 @@ function ModuleDemoRequests({ notify, session }) {
       setAccepted(next);
       const mailErr = await emailCredentials(m, password, kind, till);
       if (!mailErr) {
-        notify(`Login details e-mailed to ${email}.`);
+        markSent(m);
       } else {
         notify(`Login saved, but the server could not e-mail it: ${mailErr}. Opening your mail app instead.`, "error");
         setTimeout(() => {
@@ -2517,9 +2526,11 @@ function ModuleDemoRequests({ notify, session }) {
   const resend = async (m) => {
     const a = accepted[m.id];
     if (!a) return;
+    setSendingId(m.id);
     const mailErr = await emailCredentials(m, a.password, a.kind || (tab === "demo" ? "demo" : "subscription"), a.till);
+    setSendingId("");
     if (!mailErr) {
-      notify(`Login details e-mailed again to ${m.email}.`);
+      markSent(m);
     } else {
       notify(`The server could not e-mail it: ${mailErr}. Opening your mail app instead.`, "error");
       setTimeout(() => {
@@ -2647,10 +2658,11 @@ function ModuleDemoRequests({ notify, session }) {
                   </button>
                   <button
                     type="button"
+                    disabled={sendingId === m.id || !!sentIds[m.id]}
                     onClick={() => resend(m)}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                    className={`px-3.5 py-2 rounded-xl text-white font-bold ${sentIds[m.id] ? "bg-slate-500 cursor-default" : "bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60"}`}
                   >
-                    Send credentials again
+                    {sentIds[m.id] ? "✓ Sent" : sendingId === m.id ? "Sending…" : "Send credentials"}
                   </button>
                 </>
               ) : (
@@ -2687,6 +2699,30 @@ function ModuleDemoRequests({ notify, session }) {
         )}
         {!rows && !error && <div className="py-14 text-center text-xs text-slate-400">Loading…</div>}
       </div>
+      {sentPopup && (
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setSentPopup(null)}
+        >
+          <div
+            className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-7 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-3xl font-extrabold">✓</div>
+            <div className="mt-4 text-lg font-extrabold text-slate-900">Credentials sent successfully</div>
+            <p className="mt-1.5 text-xs text-slate-500">
+              The login details were e-mailed to <b className="text-slate-800">{sentPopup.email}</b>.
+            </p>
+            <button
+              type="button"
+              onClick={() => setSentPopup(null)}
+              className="mt-5 px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -3626,17 +3662,19 @@ function PublicSite({ onSignIn }) {
   const brandName = brandLabel(brand);
   const brandTag = brand.tagline || "Enterprise Revenue & Incentive Cloud";
   const companyName = brand.name || "";
-  const brandLogo = (
+  const makeLogo = (title) => (
     <>
       <span className="ps-mark" style={{ background: "none", overflow: "hidden", padding: 0 }}>
         <img src={HOME_LOGO} alt="Auron CommissionOS" style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }} />
       </span>
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.15, textAlign: "left" }}>
-        <span className="ps-bt">{COMPANY_NAME}</span>
+        <span className="ps-bt">{title}</span>
         <small className="ps-bs">{brandTag}</small>
       </span>
     </>
   );
+  const brandLogo = makeLogo("Auron CommissionOS"); // top nav
+  const footerLogo = makeLogo("Auron CommissionOS"); // footer
   // sections rise into view as they are scrolled to
   useEffect(() => {
     const root = rootRef.current;
@@ -3695,7 +3733,7 @@ function PublicSite({ onSignIn }) {
       `Request ref: ${reqRef}`,
     ].join("\n");
     try {
-      await api.post("/public/demo-request", { name: fullName, email: demo.email, phone: demo.phone, topic: "Free demo request", message });
+      await api.post("/public/demo-request", { name: fullName, email: demo.email, phone: demo.phone, topic: "Free demo request", message, requireApproval: true, autoAccept: false });
       saveLocalDemoRequest({ id: `local-${reqRef}`, name: fullName, email: demo.email.trim(), phone: demo.phone, topic: "Free demo request", message, createdAt: new Date().toISOString(), local: true });
       setDemoMsg(null);
       setDemoThanks({ name: demo.first.trim(), email: demo.email.trim() });
@@ -4370,7 +4408,7 @@ function PublicSite({ onSignIn }) {
             </svg>
             <h3 className="dt-r" style={{ fontSize: 22, fontWeight: 800, margin: "8px 0 6px", animationDelay: ".9s", color: "var(--hd)" }}>Thank you{demoThanks.name ? `, ${demoThanks.name}` : ""}!</h3>
             <p className="dt-r" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 18px 4px", animationDelay: "1.05s" }}>
-              Your demo login (e-mail, strong password and sign-in links) is being e-mailed to <b>{demoThanks.email}</b> right now. Please check your inbox.
+              Your demo request has been received. Our team will review it, and once it is approved your demo login (e-mail, strong password and sign-in links) will be e-mailed to <b>{demoThanks.email}</b>.
             </p>
             <button className="ps-btn ps-primary dt-r" onClick={() => setDemoThanks(null)} style={{ margin: "18px 0 24px", animationDelay: "1.2s" }}>Done</button>
           </div>
@@ -4431,7 +4469,7 @@ function PublicSite({ onSignIn }) {
       <footer className="ps-wrap ps-foot">
         <div className="ps-fgrid">
           <div>
-            <button className="ps-logo" style={{ padding: 0 }} onClick={() => go("home")}>{brandLogo}</button>
+            <button className="ps-logo" style={{ padding: 0, display: "flex", flexDirection: "row", alignItems: "center", gap: 10 }} onClick={() => go("home")}>{footerLogo}</button>
             <p style={{ margin: "12px 0 0", maxWidth: 300, lineHeight: 1.6 }}>Enterprise revenue and incentive cloud. Calculate, approve and pay every commission with a full audit trail.</p>
             <p style={{ margin: "10px 0 0", color: "var(--faint)" }}>A product of Alpha Auron Private Limited.</p>
           </div>
@@ -6205,7 +6243,7 @@ export default function App() {
         : isPartner
         ? "Partner"
         : isManager
-          ? "Manager"
+          ? "Admin"
           : isAdmin
             ? "Business Owner"
             : session.roleLabel,
@@ -6617,7 +6655,7 @@ const applySession = (res) => {
   );
   setMobileMenuOpen(false);
   notify(
-    `Signed in as ${res.user.name} (${res.user.role === "admin" && !isManagerView(res.user.email) ? "Business Owner" : isManagerView(res.user.email) ? "Manager" : res.user.roleLabel}).`,
+    `Signed in as ${res.user.name} (${res.user.role === "admin" && !isManagerView(res.user.email) ? "Business Owner" : isManagerView(res.user.email) ? "Admin" : res.user.roleLabel}).`,
   );
 };
 const portalMismatch = (user, mode, path) => {
@@ -6627,22 +6665,22 @@ const portalMismatch = (user, mode, path) => {
   const isAdminRole = user.role === "admin";
   if (mode === "admin") {
     if (isAdminRole && !isManagerAcc) return ""; // owner or demo login
-    if (isManagerAcc) return "This is the Business Owner / demo login. The manager signs in at #admin.";
+    if (isManagerAcc) return "This is the Business Owner / demo login. The admin signs in at #admin.";
     if (user.role === "employee") return "This is the Business Owner / demo login. Employees sign in at #employee.";
     return "This is the Business Owner / demo login. Subscribers and partners sign in at #partner.";
   }
   if (mode === "manager") {
     if (isAdminRole && (isManagerAcc || path === "/auth/google")) return ""; // manager (Google sign-in keeps its own rule)
-    return "This is the Admin portal for the manager. Business owners and demo users sign in at #owner.";
+    return "This is the Admin portal. Business owners and demo users sign in at #owner.";
   }
   if (mode === "user") {
     if (user.role === "user") return "";
     if (user.role === "employee") return "This is the Partner login. Employees sign in at #employee.";
-    return isManagerAcc ? "This is the Partner login. The manager signs in at #admin." : "This is the Partner login. Business owners and demo users sign in at #owner.";
+    return isManagerAcc ? "This is the Partner login. The admin signs in at #admin." : "This is the Partner login. Business owners and demo users sign in at #owner.";
   }
   if (mode === "employee") {
     if (user.role === "employee") return "";
-    return user.role === "user" ? "This is the Employee login. Subscribers and partners sign in at #partner." : "This is the Employee login. Business owners and demo users sign in at #owner, the manager at #admin.";
+    return user.role === "user" ? "This is the Employee login. Subscribers and partners sign in at #partner." : "This is the Employee login. Business owners and demo users sign in at #owner, the admin at #admin.";
   }
   return "";
 };
@@ -7086,7 +7124,8 @@ const planLock =
 
 // Dynamic Brand Logo Renderer
 const renderBrandMark = () => {
-  if (org.logoDataUrl) {
+  // the Admin (manager) portal always shows the Auron logo, never a business owner's uploaded logo
+  if (org.logoDataUrl && !isManager) {
     return (
       <img
         src={org.logoDataUrl}
