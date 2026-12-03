@@ -70,9 +70,14 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
   const [qr, setQr] = useState(null); // { qrId, imageUrl, total, startedAt }
   const [qrLeft, setQrLeft] = useState(0);
 
+  // the price the admin set for this plan (₹ for the whole cycle, before GST); sent to the server so it charges this amount
+  const perMonth = cycle === 'annual' ? plan.annualMonthlyPrice : plan.monthlyPrice;
+  const price = perMonth === null || perMonth === undefined ? undefined : (cycle === 'annual' ? perMonth * 12 : perMonth);
+  const priceQs = price === undefined ? '' : `&price=${price}`;
+
   useEffect(() => {
-    api.get(`/billing/quote?planId=${plan.id}&cycle=${cycle}`).then(setQuote).catch((e) => setError(e.message));
-  }, [plan.id, cycle]);
+    api.get(`/billing/quote?planId=${plan.id}&cycle=${cycle}${priceQs}`).then(setQuote).catch((e) => setError(e.message));
+  }, [plan.id, cycle, price]);
 
   const emailOk = /^\S+@\S+\.\S+$/.test(email);
   const cycleLabel = cycle === 'annual' ? '12 months' : '1 month';
@@ -88,7 +93,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
     setBusy(true);
     setError('');
     try {
-      finish(await api.post('/billing/free', { planId: plan.id, cycle, email }));
+      finish(await api.post('/billing/free', { planId: plan.id, cycle, email, price }));
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -99,7 +104,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
     setBusy(true);
     setError('');
     try {
-      const order = await api.post('/billing/order', { planId: plan.id, cycle, email });
+      const order = await api.post('/billing/order', { planId: plan.id, cycle, email, price });
       await loadRazorpay();
       const rzp = new window.Razorpay({
         key: order.keyId,
@@ -144,7 +149,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
     setBusy(true);
     setError('');
     try {
-      const q = await api.post('/billing/qr', { planId: plan.id, cycle, email });
+      const q = await api.post('/billing/qr', { planId: plan.id, cycle, email, price });
       setQr({ ...q, startedAt: Date.now() });
       setQrLeft((q.expiresInMinutes || 15) * 60);
     } catch (err) {

@@ -16,6 +16,26 @@ const razorpay = require('../lib/razorpay');
 const { sendMail, mailError } = require('../lib/mailer');
 const { subscriptionInvoicePdf, subscriptionReceiptPdf } = require('../lib/invoicePdf');
 
+// the price of a plan: the admin can edit it (Subscription & Billing -> plan editor), saved in the organisation's planOverrides.
+// The server reads that saved value, so the quote, the Razorpay order, the QR and the invoice all use the same amount.
+async function priceForOrg(planId, cycle) {
+  const base = priceFor(planId, cycle);
+  let ov = null;
+  try {
+    const org = await prisma.organisation.findUnique({ where: { id: 1 } });
+    const all = (org && (org.planOverrides || (org.extra && org.extra.planOverrides))) || {};
+    ov = all[planId] || null;
+  } catch (err) { ov = null; }
+  if (!ov) return base;
+  const annual = !!base.annual;
+  const perMonth = annual ? ov.annualMonthlyPrice : ov.monthlyPrice;
+  if (perMonth === undefined || perMonth === null || perMonth === '' || Number.isNaN(Number(perMonth))) return base;
+  const subtotal = Math.round(Number(perMonth) * (annual ? 12 : 1) * 100) / 100;
+  const gst = Math.round(subtotal * 0.18 * 100) / 100;
+  const total = Math.round((subtotal + gst) * 100) / 100;
+  return { ...base, subtotal, gst, total };
+}
+
 const router = express.Router();
 // the admin and (view-only) users may subscribe; employees may not
 const guard = [requireAuth, requireRoles('admin', 'user')];
@@ -146,7 +166,7 @@ router.get('/billing/status', ...guard, wrap(async (req, res) => {
 
 router.get('/billing/quote', ...guard, wrap(async (req, res) => {
   const q = planSchema.parse(req.query);
-  const price = priceFor(q.planId, q.cycle);
+  const price = await priceForOrg(q.planId, q.cycle);
   res.json({
     planName: price.plan.name,
     subtotal: price.subtotal,
@@ -170,7 +190,7 @@ router.post('/billing/free', ...guard, wrap(async (req, res) => {
     cycle: b.cycle,
     email: b.email,
     source: 'free',
-    price: priceFor(b.planId, b.cycle),
+    price: await priceForOrg(b.planId, b.cycle),
     method: 'Free plan',
     days: config.freeTrialDays || 30,
     accountId: req.account.id,
@@ -184,9 +204,9 @@ router.post('/billing/order', ...guard, wrap(async (req, res) => {
   if (isFreePlan(b.planId)) {
     throw httpError(409, 'The Starter plan is free — activate it without payment.', { code: 'FREE_AVAILABLE' });
   }
-  const price = priceFor(b.planId, b.cycle);
+  const price = await priceForOrg(b.planId, b.cycle);
   const order = await razorpay.createOrder({
-    amountPaise: price.total * 100,
+    amountPaise: Math.round(price.total * 100),
     receipt: `rcpt_${Date.now()}`,
     notes: { planId: b.planId, cycle: b.cycle, accountId: req.account.id },
   });
@@ -197,13 +217,13 @@ router.post('/billing/order', ...guard, wrap(async (req, res) => {
       planId: b.planId,
       cycle: b.cycle,
       email: b.email,
-      amount: price.total * 100,
+      amount: Math.round(price.total * 100),
       currency: 'INR',
     },
   });
   res.status(201).json({
     orderId: order.id,
-    amount: price.total * 100,
+    amount: Math.round(price.total * 100),
     currency: 'INR',
     keyId: config.razorpay.keyId,
     planName: price.plan.name,
@@ -219,9 +239,9 @@ router.post('/billing/qr', ...guard, wrap(async (req, res) => {
   if (isFreePlan(b.planId)) {
     throw httpError(409, 'The Starter plan is free — activate it without payment.', { code: 'FREE_AVAILABLE' });
   }
-  const price = priceFor(b.planId, b.cycle);
+  const price = await priceForOrg(b.planId, b.cycle);
   const qr = await razorpay.createQr({
-    amountPaise: price.total * 100,
+    amountPaise: Math.round(price.total * 100),
     name: `Auron CommissionOS - ${price.plan.name}`,
     description: `${price.plan.name} Plan (${price.annual ? 'Annual' : 'Monthly'}) incl. 18% GST`,
     notes: { planId: b.planId, cycle: b.cycle, accountId: req.account.id },
@@ -235,11 +255,11 @@ router.post('/billing/qr', ...guard, wrap(async (req, res) => {
       planId: b.planId,
       cycle: b.cycle,
       email: b.email,
-      amount: price.total * 100,
+      amount: Math.round(price.total * 100),
       currency: 'INR',
     },
   });
-  res.status(201).json({ qrId: qr.id, imageUrl: qr.image_url, amount: price.total * 100, total: price.total, expiresInMinutes: 15 });
+  res.status(201).json({ qrId: qr.id, imageUrl: qr.image_url, amount: Math.round(price.total * 100), total: price.total, expiresInMinutes: 15 });
 }));
 
 // the page polls this every few seconds; once Razorpay shows a captured payment the plan is activated
@@ -281,7 +301,7 @@ async function settleOrder(order, paymentId) {
     cycle: order.cycle,
     email: order.email,
     source: 'razorpay',
-    price: priceFor(order.planId, order.cycle),
+    price: await priceForOrg(order.planId, order.cycle),
     method,
     razorpayOrderId: order.razorpayOrderId,
     razorpayPaymentId: paymentId,
@@ -347,5 +367,4 @@ router.post('/billing/invoices/:id/email', ...guard, wrap(async (req, res) => {
   res.json({ emailed, to, error: emailed ? '' : mailError() });
 }));
 
-module.exports = router;
 module.exports = router;

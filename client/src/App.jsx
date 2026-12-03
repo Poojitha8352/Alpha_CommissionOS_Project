@@ -10786,6 +10786,10 @@ function ModuleSubscriptionBilling({
       {checkoutPlan && (
         <PlanCheckout
           plan={checkoutPlan}
+          price={planPrice(checkoutPlan)}
+          amount={planPrice(checkoutPlan)}
+          monthlyPrice={checkoutPlan.monthlyPrice}
+          annualMonthlyPrice={checkoutPlan.annualMonthlyPrice}
           cycle={cycle === "annual" ? "annual" : "monthly"}
           defaultEmail={currentUserEmail}
           defaultName={currentUserName}
