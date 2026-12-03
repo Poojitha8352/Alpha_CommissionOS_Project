@@ -1479,6 +1479,7 @@ function PolicyInsights({ policies, hideLive = false, liveOnly = false }) {
   const [amount, setAmount] = useState(100000);
   const [count, setCount] = useState(1);
   const [product, setProduct] = useState("Product A");
+  const [manualProduct, setManualProduct] = useState(false); // type the product by hand
   const plan = policies.find((p) => p.id === planId) || policies[0];
   if (!plan) return null;
   let live = { commission: 0, breakdown: "" };
@@ -1559,8 +1560,16 @@ function PolicyInsights({ policies, hideLive = false, liveOnly = false }) {
                   Product
                 </span>
                 <select
-                  value={product}
-                  onChange={(e) => setProduct(e.target.value)}
+                  value={manualProduct ? "__manual__" : product}
+                  onChange={(e) => {
+                    if (e.target.value === "__manual__") {
+                      setManualProduct(true);
+                      setProduct("");
+                    } else {
+                      setManualProduct(false);
+                      setProduct(e.target.value);
+                    }
+                  }}
                   className={`${field} !bg-white/10 !text-white !border-white/20`}
                 >
                   {(products.length
@@ -1571,7 +1580,20 @@ function PolicyInsights({ policies, hideLive = false, liveOnly = false }) {
                       {x}
                     </option>
                   ))}
+                  <option value="__manual__" className="text-black">
+                    Other — type the product manually…
+                  </option>
                 </select>
+                {manualProduct && (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={product}
+                    onChange={(e) => setProduct(e.target.value)}
+                    placeholder="Type the product, e.g. SKU-1024"
+                    className={`${field} !bg-white/10 !text-white !border-white/20 mt-1.5`}
+                  />
+                )}
               </label>
             </div>
             <div className="rounded-xl bg-black/40 border border-white/10 p-3 font-mono text-[11px] text-red-100 break-words">
