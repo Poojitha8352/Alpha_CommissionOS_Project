@@ -3028,8 +3028,21 @@ const PS_CSS = `
 .ps-acc ol{margin:0;padding:0 22px 18px 40px;color:var(--mut);font-size:12px;line-height:1.7}
 .ps-price{font-size:32px;font-weight:800;color:var(--hd)}
 .ps-li{display:flex;gap:9px;font-size:11px;color:var(--tx);margin:8px 0}.ps-li::before{content:"✓";color:#ef4444;font-weight:800}
-.ps-foot{border-top:1px solid var(--bd);margin-top:50px;padding:34px 0 26px;font-size:11px}
-.ps-foot a,.ps-foot button{color:var(--mut);background:none;border:0;cursor:pointer;display:block;padding:3px 0;font-size:11px;text-decoration:none}
+.ps-foot{border-top:1px solid var(--bd);margin-top:50px;padding:34px 0 26px;font-size:12px}
+.ps-foot,.ps-foot *{font-family:inherit}
+.ps-fgrid3{display:grid;grid-template-columns:1.2fr 1fr 1.3fr;gap:32px;font-size:12px}
+.ps-fcol{display:flex;flex-direction:column;gap:8px}
+.ps-fhead{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin-bottom:2px}
+.ps-fdesc{font-size:12px;line-height:1.6;color:var(--mut);max-width:320px;margin:4px 0 0}
+.ps-frow{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.55;color:var(--mut);text-decoration:none;padding:0}
+.ps-foot a.ps-frow:hover{color:#ef4444}
+.ps-fic{width:14px;height:14px;flex-shrink:0;margin-top:2px}
+.ps-findent{padding-left:22px}
+.ps-flogo{display:flex!important;flex-direction:row;align-items:center;gap:10px;padding:0!important;width:auto}
+.ps-flogo .ps-bt{font-size:15px;font-weight:800;color:var(--hd)}
+.ps-flegal.ps-flegal-c{display:flex;justify-content:center;text-align:center;font-size:12px}
+.ps-flegal.ps-flegal-c span{display:block;width:100%;text-align:center}
+@media(max-width:760px){.ps-fgrid3{grid-template-columns:1fr}}
 .ps-foot a:hover,.ps-foot button:hover{color:#ef4444}
 .ps-page{animation:psIn .5s ease both}
 @keyframes psIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
@@ -3632,6 +3645,7 @@ function PublicSite({ onSignIn }) {
   const [demo, setDemo] = useState(blankDemo);
   const [sel, setSel] = useState(null);
   const [payEmail, setPayEmail] = useState("");
+  const [payName, setPayName] = useState("");
   const [payBusy, setPayBusy] = useState(false);
   const [payMsg, setPayMsg] = useState(null);
   const [role, setRole] = useState(0);
@@ -4030,7 +4044,7 @@ function PublicSite({ onSignIn }) {
   const sendRegistrationRequest = async (plan) => {
     try {
       // free plan: the server creates the partner login and e-mails the certificate, credentials and access link
-      await api.post("/public/free-signup", { email: payEmail, planName: (plan && plan.name) || "Free Starter" });
+      await api.post("/public/free-signup", { email: payEmail, name: payName.trim(), planName: (plan && plan.name) || "Free Starter" });
       setPayMsg({ ok: true, t: `Done! Your subscription certificate, login e-mail, password and partner login link have been e-mailed to ${payEmail}.` });
     } catch (err) {
       setPayMsg({ ok: false, t: (err && err.message) || "We could not complete your sign-up just now. Please try again." });
@@ -4039,6 +4053,7 @@ function PublicSite({ onSignIn }) {
 
   const continueToPayment = async () => {
     const plan = sel;
+    if (payName.trim().length < 2) return setPayMsg({ ok: false, t: "Enter your name. It will be shown on your certificate, receipt and invoice." });
     if (!/^\S+@\S+\.\S+$/.test(payEmail)) return setPayMsg({ ok: false, t: "Enter a valid email address for your registration link." });
     const charge = planCharge(plan);
     setPayMsg(null);
@@ -4066,27 +4081,37 @@ function PublicSite({ onSignIn }) {
       }
       const amount = Math.round(charge.total * 100);
       let orderId;
+      let payAmount = amount;
+      let orderErr = "";
       try {
-        const o = await api.post("/public/razorpay/order", { planId: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail, amount });
+        const o = await api.post("/public/razorpay/order", { planId: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail, name: payName.trim(), amount });
         orderId = o.orderId || o.order_id || o.id;
         key = o.key || o.keyId || key;
+        if (o.amount) payAmount = o.amount; // the server decides the amount
       } catch (e) {
         orderId = undefined;
+        orderErr = (e && e.message) || "";
       }
-      if (!key) throw new Error("Razorpay is not set up yet. Add VITE_RAZORPAY_KEY_ID in your Vercel environment variables.");
+      if (!key) {
+        throw new Error(
+          orderErr
+            ? `Payment could not start: ${orderErr}. (Server route /public/razorpay/order failed, and VITE_RAZORPAY_KEY_ID is not set in Vercel.)`
+            : "Razorpay is not set up yet. Add VITE_RAZORPAY_KEY_ID in your Vercel environment variables, then redeploy.",
+        );
+      }
       const rzp = new window.Razorpay({
         key,
-        amount,
+        amount: payAmount,
         currency: "INR",
         name: brandName,
         description: `${plan.name} plan · ${yearly ? "Yearly" : "Monthly"}`,
         ...(orderId ? { order_id: orderId } : {}),
-        prefill: { email: payEmail },
-        notes: { plan: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail },
+        prefill: { name: payName.trim(), email: payEmail },
+        notes: { plan: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail, name: payName.trim() },
         theme: { color: "#ef4444" },
         handler: async (r) => {
           try {
-            await api.post("/public/razorpay/confirm", { ...r, planId: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail });
+            await api.post("/public/razorpay/confirm", { ...r, planId: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail, name: payName.trim() });
           } catch (e) {
             /* the payment is already captured by Razorpay; the confirm call only triggers the e-mail */
           }
@@ -4100,6 +4125,7 @@ function PublicSite({ onSignIn }) {
               planId: plan.id,
               cycle: yearly ? "yearly" : "monthly",
               email: payEmail,
+              name: payName.trim(),
             });
           } catch (e) {
             mailed = false;
@@ -4464,7 +4490,9 @@ function PublicSite({ onSignIn }) {
                 </div>
                 {!done && (
                   <div className="ps-mbox">
-                    <label className="ps-label" style={{ marginTop: 0 }}>Email for your login details</label>
+                    <label className="ps-label" style={{ marginTop: 0 }}>Your name (shown on the certificate, receipt and invoice)</label>
+                    <input className="ps-input" type="text" value={payName} onChange={(e) => setPayName(e.target.value)} placeholder="Full name" autoComplete="name" />
+                    <label className="ps-label">Email for your login details</label>
                     <input className="ps-input" type="email" value={payEmail} onChange={(e) => setPayEmail(e.target.value)} placeholder="you@company.com" />
                     {payMsg && !payMsg.ok && <p style={{ marginTop: 10, fontSize: 11, color: "var(--errc)" }}>{payMsg.t}</p>}
                     <div className="ps-row" style={{ justifyContent: "flex-end" }}>
@@ -4489,37 +4517,26 @@ function PublicSite({ onSignIn }) {
         );
       })()}
       <footer className="ps-wrap ps-foot">
-        <div className="ps-fgrid">
-          <div>
-            <button className="ps-logo" style={{ padding: 0, display: "flex", flexDirection: "row", alignItems: "center", gap: 10 }} onClick={() => go("home")}>{footerLogo}</button>
-            <p style={{ margin: "12px 0 0", maxWidth: 300, lineHeight: 1.6 }}>Enterprise revenue and incentive cloud. Calculate, approve and pay every commission with a full audit trail.</p>
-            <p style={{ margin: "10px 0 0", color: "var(--faint)" }}>A product of Alpha Auron Private Limited.</p>
+        <div className="ps-fgrid3">
+          <div className="ps-fcol">
+            <button className="ps-logo ps-flogo" onClick={() => go("home")}>{footerLogo}</button>
+            <p className="ps-fdesc">Commission calculation, approvals, payouts and analytics — one workspace for sales incentive operations.</p>
           </div>
-          <div>
-            <b style={{ color: "var(--hd)" }}>Explore</b>
-            {PS_PAGES.map(([k, l]) => <button key={k} onClick={() => go(k)}>{l}</button>)}
-            <button onClick={onSignIn}>Sign in</button>
+          <div className="ps-fcol">
+            <div className="ps-fhead">Support</div>
+            <a className="ps-frow" href={`mailto:${SUPPORT_CONTACT.email}`}><Mail className="ps-fic" style={{ color: "#ef4444" }} /> {SUPPORT_CONTACT.email}</a>
+            <a className="ps-frow" href={`tel:+91${SUPPORT_CONTACT.phone}`}><Phone className="ps-fic" style={{ color: "#ef4444" }} /> {SUPPORT_CONTACT.phoneDisplay}</a>
+            <a className="ps-frow" href={`https://wa.me/91${SUPPORT_CONTACT.phone}`} target="_blank" rel="noreferrer"><MessageCircle className="ps-fic" style={{ color: "#10b981" }} /> WhatsApp</a>
           </div>
-          <div>
-            <b style={{ color: "var(--hd)" }}>Get started</b>
-            <button onClick={() => go("demo")}>Request a free demo</button>
-            <button onClick={() => go("plans")}>Plans and pricing</button>
-            <button onClick={() => go("manual")}>User manual</button>
-            <button onClick={() => go("contact")}>Talk to our team</button>
-          </div>
-          <div>
-            <b style={{ color: "var(--hd)" }}>Contact</b>
-            <a href={`mailto:${SUPPORT_CONTACT.email}`}>{SUPPORT_CONTACT.email}</a>
-            <a href="mailto:contact@alphaauron.com">contact@alphaauron.com</a>
-            <a href="tel:+916303059843">+91 63030 59843</a>
-            <a href="https://alphaauron.com" target="_blank" rel="noreferrer">alphaauron.com</a>
-            <p style={{ margin: "8px 0 0", lineHeight: 1.55 }}>{SUPPORT_CONTACT.hours}, {SUPPORT_CONTACT.days}</p>
-            <p style={{ margin: "8px 0 0", lineHeight: 1.55 }}>28-39/6, First Floor, Punganur, 28th Block, Kothaindlu, Madanapalli Road, Chittoor, Andhra Pradesh, India.</p>
+          <div className="ps-fcol">
+            <div className="ps-fhead">Office Hours</div>
+            <div className="ps-frow"><Clock className="ps-fic" style={{ color: "#d97706" }} /> {SUPPORT_CONTACT.hours}</div>
+            <div className="ps-frow ps-findent">{SUPPORT_CONTACT.days}</div>
+            <div className="ps-frow"><MapPin className="ps-fic" style={{ color: "#f43f5e", marginTop: 2 }} /> <span>28-39/6, First Floor, Punganur, 28th Block, Kothaindlu, Madanapalli Road, Chittoor District, Andhra Pradesh – 517247, India.</span></div>
           </div>
         </div>
-        <div className="ps-flegal">
-          <span>CIN U62099AP2026PTC124821 · GSTIN 37ABFCA2197M1Z7</span>
-          <span>© {new Date().getFullYear()} {COMPANY_NAME}. Developed by Alpha Auron.</span>
+        <div className="ps-flegal ps-flegal-c">
+          <span>© {new Date().getFullYear()} {COMPANY_NAME} · All rights reserved · Auron CommissionOS v1.0 · Made with care by Alpha Auron</span>
         </div>
       </footer>
     </div>
@@ -6324,6 +6341,12 @@ export default function App() {
     "asc",
     seedData.employees || [],
   );
+  // an employee login shows "Employee"; a login whose directory record is a Manager shows "Manager"
+  if (isEmployee) {
+    const lcEmail = (v) => String(v || "").trim().toLowerCase();
+    const myDir = (employees || []).find((e) => lcEmail(e.email) === lcEmail(session && session.email));
+    currentUser.role = myDir && myDir.type === "Manager" ? "Manager" : "Employee";
+  }
   const [policies, setPolicies, hydratePolicies] = useSyncedCollection(
     "policies",
     "id",
@@ -7403,56 +7426,18 @@ return (
           <ThemeToggle />
 
           {isManager && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveModule("account")}
-                title="Profile"
-                aria-label="Profile"
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
-              >
-                <User className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModule("messages")}
-                title="Support Messaging"
-                aria-label="Support Messaging"
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
-              >
-                <MessageSquare className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModule("contact")}
-                title="Contact Us"
-                aria-label="Contact Us"
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
-              >
-                <Phone className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModule("billing")}
-                title="Plans"
-                aria-label="Plans"
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
-              >
-                <Crown className="w-4 h-4 text-amber-500" />
-              </button>
-              <button
-                type="button"
-                onClick={goToPartnerLogin}
-                title="Login"
-                aria-label="Login"
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
-              >
-                <LogIn className="w-4 h-4" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setActiveModule("billing")}
+              title="Plans"
+              aria-label="Plans"
+              className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+            >
+              <Crown className="w-4 h-4 text-amber-500" />
+            </button>
           )}
 
-          {isAdmin && (
+          {isAdmin && !isManager && (
             <button
               onClick={() => setActiveModule("org")}
               className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
@@ -7597,7 +7582,6 @@ return (
                   />
                 ) : null
               }
-              canUploadQr={isManager}
               canViewPayments={isManager}
               notify={notify}
             />
@@ -8933,6 +8917,7 @@ function ModuleOrgSettings({
               className={inputCls}
             >
               <option>Admin / Owner</option>
+              <option>Manager</option>
               <option>Finance Manager</option>
               <option>Sales Manager</option>
               <option>Salesperson</option>
@@ -9753,101 +9738,6 @@ function CheckoutModal({
   );
 }
 
-function PaymentQrCard({ org, setOrg, canUpload, notify }) {
-  const fileRef = useRef(null);
-  const qr = org.paymentQrDataUrl || "";
-  const onFile = (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = "";
-    if (!file) return;
-    if (!/^image\//.test(file.type))
-      return notify("Please choose an image file (PNG or JPG).", "error");
-    if (file.size > 1.5 * 1024 * 1024)
-      return notify("QR image is too large. Keep it under 1.5 MB.", "error");
-    const reader = new FileReader();
-    reader.onload = () => {
-      setOrg((prev) => ({ ...prev, paymentQrDataUrl: reader.result }));
-      notify(
-        "Payment QR code uploaded. It now shows on the subscription page.",
-      );
-    };
-    reader.readAsDataURL(file);
-    return undefined;
-  };
-  return (
-    <div
-      data-allow="all"
-      className="bg-white rounded-2xl border border-red-900/40 shadow-xs overflow-hidden"
-    >
-      <div className="px-6 py-4 bg-gradient-to-r from-[#0A0A0B] to-[#7F1D1D] text-white flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-[11px] font-bold uppercase tracking-wider text-red-200">
-            Subscription payment
-          </div>
-          <h3 className="text-base font-extrabold">Scan the QR code to pay</h3>
-        </div>
-        {canUpload && (
-          <div className="flex gap-2">
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              onChange={onFile}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileRef.current && fileRef.current.click()}
-              className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5"
-            >
-              <Upload className="w-3.5 h-3.5" />{" "}
-              {qr ? "Replace QR code" : "Upload QR code"}
-            </button>
-            {qr && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOrg((prev) => ({ ...prev, paymentQrDataUrl: "" }));
-                  notify("Payment QR code removed.");
-                }}
-                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold"
-              >
-                Remove
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="p-6 flex flex-wrap items-center gap-6">
-        {qr ? (
-          <img
-            src={qr}
-            alt="Subscription payment QR code"
-            className="w-36 h-36 rounded-2xl bg-white p-2 border-2 border-red-600 object-contain"
-          />
-        ) : (
-          <div className="w-36 h-36 rounded-2xl border-2 border-dashed border-red-900/50 flex flex-col items-center justify-center gap-2 text-center text-xs text-slate-500 p-4">
-            <QrCode className="w-9 h-9 text-red-500" />
-            No QR code uploaded yet. Upload your PhonePe / UPI QR image.
-          </div>
-        )}
-        <div className="text-xs text-slate-600 space-y-2 max-w-md">
-          <p className="text-sm font-bold text-slate-900">How to pay</p>
-          <p>1. Open PhonePe, Google Pay, Paytm or any UPI app.</p>
-          <p>
-            2. Scan this QR code and pay the exact plan amount (including 18%
-            GST).
-          </p>
-          <p>
-            3. Keep the payment reference. Your receipt is e-mailed once the
-            subscription is active.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function ContactSupportCard({
   org,
   setOrg,
@@ -10158,7 +10048,6 @@ function ModuleSubscriptionBilling({
   accessLevel = "admin",
   setOrg = () => { },
   editSlot = null,
-  canUploadQr = false,
   canViewPayments = false,
   notify,
 }) {
@@ -10584,7 +10473,6 @@ function ModuleSubscriptionBilling({
       </div>
 
 
-      <PaymentQrCard org={org} setOrg={setOrg} canUpload={canUploadQr} notify={notify} />
 
       {/* Payments summary (admin sees everybody's payments, a user only their own) */}
       {(() => {
@@ -10793,7 +10681,6 @@ function ModuleSubscriptionBilling({
           cycle={cycle === "annual" ? "annual" : "monthly"}
           defaultEmail={currentUserEmail}
           defaultName={currentUserName}
-          adminQr={org.paymentQrDataUrl || ""}
           onClose={() => setCheckoutPlan(null)}
           onPaid={onPaymentRecorded}
           notify={notify}
@@ -11791,7 +11678,7 @@ function ModuleEmployees({
 
   const openEdit = (emp) => {
     setEditingEmp(emp.id);
-    setForm(emp);
+    setForm({ ...emp, role: emp.role || (emp.type === "Manager" ? "Manager" : "") });
     setModalOpen(true);
   };
 
@@ -11804,8 +11691,20 @@ function ModuleEmployees({
       return;
     }
     const chosenPlan = policies.find((p) => p.id === form.planId);
+    // Role: typing "Manager" saves this person under Managers; any other role keeps them under Employees
+    const roleText = String(form.role || "").trim();
+    let recType = form.type || "Employee";
+    if (recType !== "Partner") {
+      if (/^managers?$/i.test(roleText)) recType = "Manager";
+      else if (recType === "Manager" && roleText) recType = "Employee";
+    }
+    let recId = form.id;
+    if (!editingEmp && recType !== form.type && /^(EMP|MGR)\d+$/.test(String(form.id))) recId = nextRecordId(recType);
     const updatedRecord = {
       ...form,
+      id: recId,
+      type: recType,
+      role: recType === "Manager" ? "Manager" : roleText,
       planName: chosenPlan ? chosenPlan.name : form.planName,
     };
     if (editingEmp) {
@@ -12014,13 +11913,6 @@ function ModuleEmployees({
           </button>
           <button
             data-allow="user"
-            onClick={() => openAdd("Manager")}
-            className="demo-keep px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs"
-          >
-            <Plus className="w-4 h-4" /> Add Manager
-          </button>
-          <button
-            data-allow="user"
             onClick={() => openAdd("Partner")}
             className="demo-keep px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs"
           >
@@ -12173,7 +12065,7 @@ function ModuleEmployees({
 
             {!editingEmp && (
               <div className="flex gap-2 p-1 rounded-xl bg-slate-100 text-xs font-bold">
-                {["Employee", "Manager", "Partner"].map((t) => (
+                {["Employee", "Partner"].map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -12275,6 +12167,29 @@ function ModuleEmployees({
                   className="w-full rounded-xl border border-slate-300 px-3 py-2"
                 />
               </div>
+              {form.type !== "Partner" && (
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    Role{" "}
+                    <span className="font-normal text-slate-400">
+                      (type &ldquo;Manager&rdquo; to save under Managers)
+                    </span>
+                  </label>
+                  <input
+                    list="role-options"
+                    placeholder="e.g. Sales Executive, Manager"
+                    value={form.role || ""}
+                    onChange={(e) => setForm({ ...form, role: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                  />
+                  <datalist id="role-options">
+                    <option value="Manager" />
+                    <option value="Sales Executive" />
+                    <option value="Team Lead" />
+                    <option value="Finance Executive" />
+                  </datalist>
+                </div>
+              )}
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
                   Joining Date

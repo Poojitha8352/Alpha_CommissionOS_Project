@@ -44,7 +44,23 @@ const planSchema = z.object({
   planId: z.enum(['starter', 'growth', 'business', 'enterprise']),
   cycle: z.enum(['monthly', 'annual']),
 });
-const checkoutSchema = planSchema.extend({ email: z.string().trim().toLowerCase().email() });
+const checkoutSchema = planSchema.extend({
+  email: z.string().trim().toLowerCase().email(),
+  // the name typed at checkout: it goes on the certificate, receipt and invoice
+  name: z.string().trim().max(120).optional(),
+});
+
+// remembers the checkout name for an order / QR (also saved in the payment order row when the column exists)
+const nameByOrder = new Map();
+async function createPaymentOrder(data, name) {
+  if (name) nameByOrder.set(data.razorpayOrderId, name);
+  try {
+    return await prisma.paymentOrder.create({ data: { ...data, payerName: name || '' } });
+  } catch (err) {
+    // the payerName column is not in the database yet: save the order without it (the name is kept in memory)
+    return prisma.paymentOrder.create({ data });
+  }
+}
 
 // the Starter plan is free (no payment); every other plan is paid through Razorpay
 const isFreePlan = (planId) => planId === 'starter';
@@ -106,7 +122,7 @@ async function emailInvoice(invoice, email) {
 }
 
 // writes the invoice and switches the subscription to the purchased plan
-async function activate({ planId, cycle, email, source, price, method, days, razorpayOrderId, razorpayPaymentId, accountId }) {
+async function activate({ planId, cycle, email, source, price, method, days, razorpayOrderId, razorpayPaymentId, accountId, name }) {
   const payer = accountId ? await prisma.account.findUnique({ where: { id: accountId } }) : null;
   const next = new Date();
   if (days) next.setDate(next.getDate() + days);
@@ -130,7 +146,7 @@ async function activate({ planId, cycle, email, source, price, method, days, raz
       razorpayOrderId: razorpayOrderId || null,
       razorpayPaymentId: razorpayPaymentId || null,
       accountId: accountId || null,
-      payerName: payer ? payer.name : '',
+      payerName: String(name || '').trim() || (payer ? payer.name : ''),
       payerEmail: email || (payer ? payer.email : ''),
       createdAt: monotonicNow(),
     },
@@ -194,6 +210,7 @@ router.post('/billing/free', ...guard, wrap(async (req, res) => {
     method: 'Free plan',
     days: config.freeTrialDays || 30,
     accountId: req.account.id,
+    name: b.name,
   });
   res.status(201).json(out);
 }));
@@ -210,21 +227,52 @@ router.post('/billing/order', ...guard, wrap(async (req, res) => {
     receipt: `rcpt_${Date.now()}`,
     notes: { planId: b.planId, cycle: b.cycle, accountId: req.account.id },
   });
-  await prisma.paymentOrder.create({
-    data: {
-      razorpayOrderId: order.id,
-      accountId: req.account.id,
-      planId: b.planId,
-      cycle: b.cycle,
-      email: b.email,
-      amount: Math.round(price.total * 100),
-      currency: 'INR',
-    },
-  });
+  await createPaymentOrder({
+    razorpayOrderId: order.id,
+    accountId: req.account.id,
+    planId: b.planId,
+    cycle: b.cycle,
+    email: b.email,
+    amount: Math.round(price.total * 100),
+    currency: 'INR',
+  }, b.name);
   res.status(201).json({
     orderId: order.id,
     amount: Math.round(price.total * 100),
     currency: 'INR',
+    keyId: config.razorpay.keyId,
+    planName: price.plan.name,
+    subtotal: price.subtotal,
+    gst: price.gst,
+    total: price.total,
+  });
+}));
+
+// ---- home page (no login): create the Razorpay order for a plan -----------------------------
+// The home page "Continue to payment" calls this. The server decides the amount (admin-edited price + 18% GST).
+const publicOrderSchema = z.object({
+  planId: z.enum(['starter', 'growth', 'business', 'enterprise']),
+  cycle: z.enum(['monthly', 'yearly', 'annual']),
+  email: z.string().trim().toLowerCase().email(),
+  name: z.string().trim().max(120).optional(),
+});
+router.post('/public/razorpay/order', wrap(async (req, res) => {
+  const b = publicOrderSchema.parse(req.body);
+  if (isFreePlan(b.planId)) throw httpError(409, 'The Starter plan is free - no payment is needed.');
+  if (!razorpay.isConfigured()) throw httpError(503, 'Razorpay is not configured on the server (set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server/.env).');
+  const cycle = b.cycle === 'monthly' ? 'monthly' : 'annual';
+  const price = await priceForOrg(b.planId, cycle);
+  const amountPaise = Math.round(price.total * 100);
+  const order = await razorpay.createOrder({
+    amountPaise,
+    receipt: `web_${Date.now()}`,
+    notes: { planId: b.planId, cycle, email: b.email, name: b.name || '', source: 'home' },
+  });
+  res.status(201).json({
+    orderId: order.id,
+    amount: amountPaise,
+    currency: 'INR',
+    key: config.razorpay.keyId,
     keyId: config.razorpay.keyId,
     planName: price.plan.name,
     subtotal: price.subtotal,
@@ -246,19 +294,17 @@ router.post('/billing/qr', ...guard, wrap(async (req, res) => {
     description: `${price.plan.name} Plan (${price.annual ? 'Annual' : 'Monthly'}) incl. 18% GST`,
     notes: { planId: b.planId, cycle: b.cycle, accountId: req.account.id },
   });
-  await prisma.paymentOrder.create({
-    data: {
-      razorpayOrderId: qr.id, // for kind "qr" this column holds the QR id
-      kind: 'qr',
-      qrImageUrl: qr.image_url || '',
-      accountId: req.account.id,
-      planId: b.planId,
-      cycle: b.cycle,
-      email: b.email,
-      amount: Math.round(price.total * 100),
-      currency: 'INR',
-    },
-  });
+  await createPaymentOrder({
+    razorpayOrderId: qr.id, // for kind "qr" this column holds the QR id
+    kind: 'qr',
+    qrImageUrl: qr.image_url || '',
+    accountId: req.account.id,
+    planId: b.planId,
+    cycle: b.cycle,
+    email: b.email,
+    amount: Math.round(price.total * 100),
+    currency: 'INR',
+  }, b.name);
   res.status(201).json({ qrId: qr.id, imageUrl: qr.image_url, amount: Math.round(price.total * 100), total: price.total, expiresInMinutes: 15 });
 }));
 
@@ -306,6 +352,7 @@ async function settleOrder(order, paymentId) {
     razorpayOrderId: order.razorpayOrderId,
     razorpayPaymentId: paymentId,
     accountId: order.accountId,
+    name: order.payerName || nameByOrder.get(order.razorpayOrderId) || '',
   });
 }
 

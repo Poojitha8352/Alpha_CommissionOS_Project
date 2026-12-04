@@ -64,6 +64,7 @@ export function FreeSubscriptionBanner({ refreshKey = 0 }) {
 export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultName = '', adminQr = '', onClose, onPaid, notify }) {
   const [quote, setQuote] = useState(null);
   const [email, setEmail] = useState(defaultEmail);
+  const [payerName, setPayerName] = useState(defaultName);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
@@ -79,7 +80,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
     api.get(`/billing/quote?planId=${plan.id}&cycle=${cycle}${priceQs}`).then(setQuote).catch((e) => setError(e.message));
   }, [plan.id, cycle, price]);
 
-  const emailOk = /^\S+@\S+\.\S+$/.test(email);
+  const emailOk = /^\S+@\S+\.\S+$/.test(email) && payerName.trim().length >= 2; // e-mail and name are both needed
   const cycleLabel = cycle === 'annual' ? '12 months' : '1 month';
 
   const finish = (out) => {
@@ -93,7 +94,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
     setBusy(true);
     setError('');
     try {
-      finish(await api.post('/billing/free', { planId: plan.id, cycle, email, price }));
+      finish(await api.post('/billing/free', { planId: plan.id, cycle, email, name: payerName.trim(), price }));
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -104,7 +105,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
     setBusy(true);
     setError('');
     try {
-      const order = await api.post('/billing/order', { planId: plan.id, cycle, email, price });
+      const order = await api.post('/billing/order', { planId: plan.id, cycle, email, name: payerName.trim(), price });
       await loadRazorpay();
       const rzp = new window.Razorpay({
         key: order.keyId,
@@ -113,7 +114,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
         order_id: order.orderId,
         name: 'Auron CommissionOS',
         description: `${order.planName} Plan — ${cycleLabel}`,
-        prefill: { name: defaultName, email },
+        prefill: { name: payerName.trim(), email },
         theme: { color: '#DC2626' },
         // show UPI first (QR code / UPI apps); the other methods stay available below it
         config: {
@@ -149,7 +150,7 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
     setBusy(true);
     setError('');
     try {
-      const q = await api.post('/billing/qr', { planId: plan.id, cycle, email, price });
+      const q = await api.post('/billing/qr', { planId: plan.id, cycle, email, name: payerName.trim(), price });
       setQr({ ...q, startedAt: Date.now() });
       setQrLeft((q.expiresInMinutes || 15) * 60);
     } catch (err) {
@@ -223,6 +224,11 @@ export default function PlanCheckout({ plan, cycle, defaultEmail = '', defaultNa
                 <div className="pc-row pc-total"><span>{free ? 'You pay today' : 'Total payable'}</span><strong>{free ? '₹0 (FREE)' : inr(quote.total)}</strong></div>
               </div>
             )}
+
+            <div>
+              <label className="pc-label" htmlFor="pc-name">Name (shown on the certificate, receipt and invoice)</label>
+              <input id="pc-name" className="pc-input" type="text" value={payerName} onChange={(e) => setPayerName(e.target.value)} placeholder="Full name" autoComplete="name" />
+            </div>
 
             <div>
               <label className="pc-label" htmlFor="pc-email">Billing e-mail (invoice goes here)</label>
