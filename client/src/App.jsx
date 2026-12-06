@@ -1043,7 +1043,12 @@ function RegisterPage({ token }) {
             </p>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Full name</label>
-              <input className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoComplete="name" />
+              <input
+                className={`${inputCls} bg-slate-100`}
+                value={f.name}
+                readOnly={!!info.name}
+                autoComplete="off"
+              />
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Email (login)</label>
@@ -3782,7 +3787,7 @@ function PublicSite({ onSignIn }) {
   const [exp, setExp] = useState(0);
   const [yearly, setYearly] = useState(false);
   const [open, setOpen] = useState(0);
-  const blankDemo = { org: "", legal: "", first: "", last: "", user: "", email: "", phone: "", orgEmail: "", orgPhone: "", site: "", city: "", state: "", tz: "India Standard Time (Asia/Kolkata)", cur: "INR — Indian Rupee" };
+  const blankDemo = { org: "", legal: "", first: "", user: "", email: "", phone: "", orgEmail: "", orgPhone: "", site: "", city: "", state: "", tz: "India Standard Time (Asia/Kolkata)", cur: "INR — Indian Rupee" };
   const [demo, setDemo] = useState(blankDemo);
   const [sel, setSel] = useState(null);
   const [payEmail, setPayEmail] = useState("");
@@ -3893,7 +3898,7 @@ function PublicSite({ onSignIn }) {
     if (!/^\S+@\S+\.\S+$/.test(demo.email)) return setDemoMsg({ ok: false, t: "Please enter a valid admin email address." });
     if (demo.phone.replace(/\D/g, "").length < 10) return setDemoMsg({ ok: false, t: "Please enter a valid 10-digit phone number." });
     setSending(true);
-    const fullName = `${demo.first} ${demo.last}`.trim();
+    const fullName = demo.first.trim(); // Use only the name entered in the Admin first name field.
     const reqRef = `DEMO-${Date.now().toString(36).toUpperCase()}`;
     const message = [
       "Free demo request",
@@ -4335,7 +4340,6 @@ function PublicSite({ onSignIn }) {
           <input className="ps-input" value={demo.legal} onChange={setD("legal")} />
           <div className="ps-fg">
             <div><label className="ps-label">Admin first name</label><input className="ps-input" value={demo.first} onChange={setD("first")} /></div>
-            <div><label className="ps-label">Admin last name <em>Optional</em></label><input className="ps-input" value={demo.last} onChange={setD("last")} /></div>
             <div><label className="ps-label">Preferred username</label><input className="ps-input" value={demo.user} onChange={setD("user")} /></div>
             <div><label className="ps-label">Admin email</label><input className="ps-input" type="email" value={demo.email} onChange={setD("email")} /></div>
             <div><label className="ps-label">Your phone number</label><input className="ps-input" type="tel" value={demo.phone} onChange={setD("phone")} /></div>

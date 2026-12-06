@@ -605,7 +605,7 @@ router.post('/registration/complete', limit(10, 10 * 60 * 1000), wrap(async (req
   if (claimed.count !== 1) throw httpError(409, 'Your account is already being created. Please wait a moment and sign in.');
   try {
     await createTenant({
-      email: reg.email, ownerName: b.name, phone: b.phone, organisation: b.organisation,
+      email: reg.email, ownerName: String(reg.name || b.name || '').trim(), phone: b.phone, organisation: b.organisation,
       passwordHash: await hashPassword(b.password), planId: reg.planId, cycle: reg.cycle, paymentEmail: reg.email,
     });
   } catch (err) {
@@ -618,7 +618,7 @@ router.post('/registration/complete', limit(10, 10 * 60 * 1000), wrap(async (req
   const baseUrl = String(process.env.APP_URL || req.headers.origin || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
   const link = `${baseUrl}/#owner`;
   const html = credentialsMailHtml({
-    who: b.name,
+    who: String(reg.name || b.name || '').trim(),
     intro: `Your <b>${escapeHtml(planLabel(reg.planId))}</b> workspace for <b>${escapeHtml(b.organisation)}</b> is ready. You are the Business Owner: sign in with this e-mail and the password you just created. You can invite your employees, partners and managers from Organisation Settings; they get the features of your plan.`,
     email: reg.email, password: '', plan: planLabel(reg.planId),
     link, links: [['Business Owner login', link]],
