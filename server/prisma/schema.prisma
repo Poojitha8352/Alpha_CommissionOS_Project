@@ -382,3 +382,44 @@ model Setting {
   value     Json
   updatedAt DateTime @updatedAt
 }
+
+// ---------------------------------------------------------------- multi-tenant registry (lives in the platform "public" schema)
+
+// one row per paying customer; their data lives in the PostgreSQL schema t_<id>
+model Tenant {
+  id           String   @id
+  name         String   @default("")
+  ownerEmail   String   @unique
+  ownerName    String   @default("")
+  ownerPhone   String   @default("")
+  planId       String   @default("starter")
+  cycle        String   @default("monthly")
+  status       String   @default("Active")
+  createdAt    DateTime @default(now())
+}
+
+// e-mail -> workspace, so the sign-in page finds the right schema (owner, employees, partners, managers)
+model TenantUser {
+  email    String   @id
+  tenantId String
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
+}
+
+// created after a paid (or free) subscription; the e-mailed link lets the customer set up their own account
+model Registration {
+  id        String    @id @default(cuid())
+  token     String    @unique
+  email     String
+  name      String    @default("")
+  planId    String
+  cycle     String    @default("monthly")
+  paymentId String?   @unique
+  status    String    @default("Pending") // Pending | Done
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  doneAt    DateTime?
+
+  @@index([email])
+}

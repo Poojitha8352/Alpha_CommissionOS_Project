@@ -18,6 +18,8 @@ const { sendMail, mailError } = require('../lib/mailer');   // your existing mai
 const crypto = require('crypto');
 const { Prisma } = require('@prisma/client');
 const { hashPassword } = require('../lib/accounts');
+const { PLANS } = require('../lib/plans');
+const { createTenant, applyPlan, isDemoAccount } = require('../lib/tenants');
 const { subscriptionInvoicePdf, subscriptionReceiptPdf, subscriptionCertificatePdf } = require('../lib/invoicePdf');
 
 // where demo requests and invoice copies arrive (set SUPPORT_INBOX in server/.env to change)
@@ -114,6 +116,7 @@ const siteSchema = z.object({
 
 // admin / manager only
 router.put('/site', requireAuth, requireAdmin, wrap(async (req, res) => {
+  if (req.tenantId) throw httpError(403, 'Only the platform admin can change the public home page.');
   const b = siteSchema.parse(req.body);
   writeSnap(b);
   res.json({ ok: true });
@@ -126,6 +129,8 @@ const demoSchema = z.object({
   phone: z.string().trim().max(30).optional().default(''),
   topic: z.string().trim().max(80).optional().default('Free demo request'),
   message: z.string().trim().min(1).max(5000),
+  requireApproval: z.boolean().optional().default(true),
+  autoAccept: z.boolean().optional().default(false),
 });
 
 router.post('/demo-request', limit(5, 10 * 60 * 1000), wrap(async (req, res) => {
@@ -139,7 +144,9 @@ router.post('/demo-request', limit(5, 10 * 60 * 1000), wrap(async (req, res) => 
   let demo = null;
   let demoError = '';
   let till = '';
-  if (isFreeDemo) {
+  // credentials are created and e-mailed only AFTER the admin accepts the request (Request Demo page > Send credentials);
+  // the demo login is created here only if the caller explicitly asks for autoAccept
+  if (isFreeDemo && b.autoAccept === true && b.requireApproval === false) {
     till = ymd(addDays(new Date(), DEMO_DAYS()));
     try {
       demo = await ensureDemoAccount(b.email, b.name, till);
@@ -162,7 +169,7 @@ router.post('/demo-request', limit(5, 10 * 60 * 1000), wrap(async (req, res) => 
     demoMailed = await sendMail({ to: b.email, subject: 'Your Auron CommissionOS demo login', html });
     if (!demoMailed) console.error('[demo-request] demo e-mail failed:', mailError());
   }
-  const autoNote = !isFreeDemo ? '' : demo && demo.password
+  const autoNote = !isFreeDemo ? '' : !demo && !demoError ? '\n\nStatus: Waiting for admin approval (Request Demo page > Send credentials)' : demo && demo.password
     ? `\n\nStatus: Accepted automatically\nValid until: ${till}\nCredentials e-mailed: ${demoMailed ? 'yes' : 'NO - please resend'}`
     : demo && demo.skipped
       ? '\n\nStatus: Not created automatically - this e-mail already has a normal login (owner / manager / partner).'
@@ -173,16 +180,9 @@ router.post('/demo-request', limit(5, 10 * 60 * 1000), wrap(async (req, res) => 
     await prisma.contactMessage.create({ data: { name: b.name, email: b.email, phone: b.phone || '', topic: b.topic, message: b.message + autoNote } });
   } catch (err) {
     console.error('[demo-request] could not store the request:', err.message);
+    throw httpError(500, 'We could not save your request just now. Please try again in a moment.');
   }
-  await mail({
-    to: supportInbox(),
-    replyTo: `${b.name.replace(/[<>"]/g, '')} <${b.email}>`,
-    subject: `${b.topic} — ${b.name}`,
-    text: `${b.topic}\n\nName: ${b.name}\nEmail: ${b.email}\nPhone: ${b.phone || '-'}\n\n${b.message}${autoNote}`,
-    html: `<h2 style="font-family:Arial">${escapeHtml(b.topic)}</h2>
-<p style="font-family:Arial"><b>Name:</b> ${escapeHtml(b.name)}<br><b>Email:</b> ${escapeHtml(b.email)}<br><b>Phone:</b> ${escapeHtml(b.phone || '-')}</p>
-<pre style="font-family:Arial;white-space:pre-wrap">${escapeHtml(b.message + autoNote)}</pre>`,
-  });
+  // (no e-mail goes to the admin: the request is read in the admin portal - Support Messages / Request Demo)
   // normal confirmation for every other request (a free demo already got its login e-mail)
   if (!(demo && demo.password && demoMailed)) {
     const videoUrl = /demo/i.test(b.topic) ? process.env.DEMO_VIDEO_URL || '' : '';
@@ -211,6 +211,7 @@ const receiptSchema = z.object({
   planId: z.string().trim().max(60).optional().default(''),
   cycle: z.enum(['monthly', 'yearly']).default('monthly'),
   email: z.string().trim().toLowerCase().email(),
+  name: z.string().trim().max(120).optional().default(''),
 });
 
 async function fetchRazorpayPayment(paymentId) {
@@ -279,29 +280,52 @@ function accountPasswordField() {
   }
 }
 
-// creates the subscriber's login (strong password) unless the e-mail already has one
-async function ensureSubscriberAccount(email, name) {
-  const existing = await prisma.account.findFirst({ where: { email } });
-  if (existing) {
-    // a partner login that already exists gets a fresh strong password, so the e-mail always carries working credentials.
-    // Owner / admin / manager logins are never touched.
-    if (String(existing.role) !== 'user') return { created: false, protectedAccount: true };
-    const fresh = strongPassword();
-    await prisma.account.update({ where: { id: existing.id }, data: { [accountPasswordField()]: await hashPassword(fresh), status: 'Active' } });
-    return { created: false, reset: true, password: fresh };
+// ---------- registration link (replaces auto-generated passwords): the customer creates their own owner account ----------
+const platformDb = prisma.platform;
+const REG_DAYS = 7;
+// a demo login (name ends with "(Demo ...)") does not count: a demo user who subscribes gets a real workspace with the same e-mail
+const emailTaken = async (email) => {
+  if (await platformDb.tenantUser.findUnique({ where: { email } })) return true;
+  const acc = await platformDb.account.findFirst({ where: { email } });
+  return !!acc && !isDemoAccount(acc);
+};
+function resolvePlanId(...ids) {
+  for (const id of ids) {
+    const k = String(id || '').trim().toLowerCase();
+    if (PLANS[k]) return k;
   }
-  const password = strongPassword();
-  await prisma.account.create({
+  return null;
+}
+const planIdFromName = (n) => {
+  const t = String(n || '').toLowerCase();
+  if (/starter|free/.test(t)) return 'starter';
+  return Object.keys(PLANS).find((k) => t.includes(k)) || 'starter';
+};
+async function createRegistration({ email, name, planId, cycle, paymentId }) {
+  return platformDb.registration.create({
     data: {
-      name: name || email.split('@')[0],
-      email,
-      role: 'user', // partner login
-      status: 'Active',
-      provider: 'password',
-      [accountPasswordField()]: await hashPassword(password),
+      token: crypto.randomBytes(24).toString('hex'), email, name, planId, cycle, paymentId: paymentId || null,
+      expiresAt: addDays(new Date(), REG_DAYS),
     },
   });
-  return { created: true, password };
+}
+function registrationMailHtml({ who, intro, link, extra }) {
+  return `
+<div style="background:#f4f4f5;padding:24px;font-family:Segoe UI,Arial,sans-serif;color:#18181b">
+  <table role="presentation" width="100%" style="max-width:560px;margin:auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e4e4e7">
+    <tr><td style="background:#b91c1c;padding:22px 28px;color:#ffffff;font-size:20px;font-weight:800">Auron CommissionOS</td></tr>
+    <tr><td style="padding:28px">
+      <p style="margin:0 0 12px;font-size:15px">Hi ${escapeHtml(who)},</p>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.6">${intro}</p>
+      <p style="margin:22px 0 14px;text-align:center">
+        <a href="${escapeHtml(link)}" style="background:#dc2626;color:#ffffff;text-decoration:none;padding:12px 26px;border-radius:10px;font-weight:700;font-size:14px;display:inline-block">Create my account</a>
+      </p>
+      <p style="margin:0 0 12px;font-size:12px;color:#64748b">Button not working? Copy this link: ${escapeHtml(link)}<br>The link is valid for ${REG_DAYS} days and can be used once.</p>
+      ${extra || ''}
+    </td></tr>
+    <tr><td style="padding:16px 28px;background:#fafafa;border-top:1px solid #e4e4e7;font-size:12px;color:#71717a">Alpha Auron Pvt Ltd &middot; Auron CommissionOS &middot; Sales incentive operations platform</td></tr>
+  </table>
+</div>`;
 }
 
 // the same look as the admin's "demo login" e-mail: header, login box (e-mail, password, valid until), sign-in button, partner link
@@ -364,60 +388,85 @@ async function ensureDemoAccount(email, fullName, till) {
 
 const addDays = (d, n) => new Date(d.getTime() + n * 86400000);
 
-async function onboardSubscriber({ b, p, org, product, invoiceNo, receiptNo, base, gst, total, d, date, baseUrl }) {
+async function onboardSubscriber({ b, p, org, product, invoiceNo, receiptNo, base, gst, total, d, date, baseUrl, planId }) {
   const yearly = b.cycle === 'yearly';
   const cycleLabel = yearly ? 'Yearly' : 'Monthly';
   const validTill = addDays(d, yearly ? 365 : 30).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
   const plan = p.description || `${product} subscription`;
-  const partnerLink = `${baseUrl}/#partner`;
-  const payerName = b.email.split('@')[0];
+  const payerName = b.name || b.email.split('@')[0];
   const support = { email: supportInbox(), phone: process.env.SUPPORT_PHONE || '', hours: '9:30 AM - 6:30 PM, Monday to Friday' };
 
-  let account = { created: false };
-  let accountError = '';
-  try {
-    account = await ensureSubscriberAccount(b.email, payerName);
-  } catch (err) {
-    accountError = err.message;
-    console.error('[subscription] could not create the login:', err.message);
+  // an existing customer (owner of a workspace) who pays again: the plan is applied to THEIR workspace straight away
+  const owned = await platformDb.tenant.findUnique({ where: { ownerEmail: b.email } });
+  let upgraded = false;
+  if (owned) {
+    try {
+      await applyPlan(owned.id, {
+        planId, cycle: yearly ? 'yearly' : 'monthly', paymentEmail: b.email,
+        invoice: { id: invoiceNo, date, plan: PLANS[planId] ? PLANS[planId].name : planId, subtotal: base, gst, total, status: 'Paid', method: 'Razorpay', source: 'razorpay', razorpayPaymentId: b.paymentId, payerName, payerEmail: b.email },
+      });
+      upgraded = true;
+    } catch (err) {
+      console.error('[subscription] could not apply the plan to the workspace:', err.message);
+    }
   }
+
+  // registration link (the customer sets their own password; their workspace is created from the plan they paid for)
+  const already = owned ? true : await emailTaken(b.email);
+  let reg = null;
+  let regError = '';
+  if (!already) {
+    try {
+      reg = await createRegistration({ email: b.email, name: payerName, planId, cycle: b.cycle === 'yearly' ? 'yearly' : 'monthly', paymentId: b.paymentId });
+    } catch (err) {
+      regError = err.message;
+      console.error('[subscription] could not create the registration link:', err.message);
+    }
+  }
+  const regLink = reg ? `${baseUrl}/#register?token=${reg.token}` : `${baseUrl}/#owner`;
 
   const certNo = `CERT-${invoiceNo.replace(/^INV-/, '')}`;
   const inv = { id: invoiceNo, date, status: 'Paid', payerName, payerEmail: b.email, plan, subtotal: base, gst, total, method: 'Razorpay', razorpayPaymentId: b.paymentId };
   const orgPdf = { ...org, name: org.name || COMPANY().name, address: org.address || COMPANY().address, gstin: org.gstin || COMPANY().gstin };
   const attachments = [
-    { filename: `${certNo}-subscription-certificate.pdf`, content: subscriptionCertificatePdf({ id: certNo, date, plan, cycle: cycleLabel, validTill, payerName, payerEmail: b.email, paymentId: b.paymentId, accessLink: partnerLink }, orgPdf, support) },
+    { filename: `${certNo}-subscription-certificate.pdf`, content: subscriptionCertificatePdf({ id: certNo, date, plan, cycle: cycleLabel, validTill, payerName, payerEmail: b.email, paymentId: b.paymentId, accessLink: regLink }, orgPdf, support) },
     { filename: `${receiptNo}-payment-receipt.pdf`, content: subscriptionReceiptPdf(inv, orgPdf, support) },
     { filename: `${invoiceNo}-tax-invoice.pdf`, content: subscriptionInvoicePdf(inv, orgPdf, support) },
   ];
 
-  const fallbackTxt = accountError ? 'Our team will e-mail your login details shortly.' : 'This e-mail is already used by an owner / admin login - please sign in with your existing password.';
-  const html = credentialsMailHtml({
-    who: payerName,
-    intro: `Thank you for subscribing. Your <b>${escapeHtml(plan)}</b> (${cycleLabel}) subscription is active until <b>${escapeHtml(validTill)}</b>. Your subscription certificate, payment receipt and tax invoice are attached to this e-mail as PDF files.`,
-    email: b.email, password: account.password, reset: account.reset, plan: `${plan} (${cycleLabel})`, validUntil: validTill,
-    link: partnerLink, fallback: fallbackTxt,
-    extra: `<p style="margin:0;font-size:12px;color:#64748b">Payment ID: ${escapeHtml(b.paymentId)} &middot; Amount paid: ${inr(total)} (incl. GST). Questions? Write to ${escapeHtml(support.email)}.</p>`,
-  });
-  const ok = await sendMail({ to: b.email, subject: `Your ${product} subscription is active - certificate, receipt and access link`, html, attachments });
+  const extra = `<p style="margin:0;font-size:12px;color:#64748b">Payment ID: ${escapeHtml(b.paymentId)} &middot; Amount paid: ${inr(total)} (incl. GST). Questions? Write to ${escapeHtml(support.email)}.</p>`;
+  const html = reg
+    ? registrationMailHtml({
+      who: payerName,
+      link: regLink,
+      intro: `Thank you for subscribing. Your <b>${escapeHtml(plan)}</b> (${cycleLabel}) payment is confirmed and valid until <b>${escapeHtml(validTill)}</b>. Click the button to create your account: enter your details and choose your own password. Your certificate, receipt and tax invoice are attached as PDF files.`,
+      extra,
+    })
+    : registrationMailHtml({
+      who: payerName,
+      link: regLink,
+      intro: upgraded
+        ? `Thank you for your payment. Your workspace has been upgraded to the <b>${escapeHtml(planId)}</b> plan (${cycleLabel}, valid until <b>${escapeHtml(validTill)}</b>). Please sign in again (or refresh the page) to see all the features of your plan. Your receipt and tax invoice are attached.`
+        : regError
+        ? `Thank you for subscribing. Your payment is confirmed, but we could not prepare your registration link just now. Our team will e-mail it to you shortly. Your receipt and tax invoice are attached.`
+        : `Thank you for your payment. This e-mail address already has an account, so please sign in with your existing password using the button below. Our team will apply the new plan to it. Your receipt and tax invoice are attached.`,
+      extra,
+    }).replace('Create my account', 'Sign in');
+  const ok = await sendMail({ to: b.email, subject: `Your ${product} subscription - create your account`, html, attachments });
   if (!ok) console.error('[subscription] welcome e-mail failed:', mailError());
 
-  // the record the admin sees on the Request Demo page (Subscriptions tab)
   try {
     await prisma.contactMessage.create({
       data: {
-        name: payerName,
-        email: b.email,
-        phone: '',
-        topic: 'Plan sign-up',
+        name: payerName, email: b.email, phone: '', topic: 'Plan sign-up',
         message: [
           'Paid plan sign-up (handled automatically).',
-          `Plan: ${plan} (${cycleLabel})`,
+          `Plan: ${plan} (${cycleLabel}) [${planId}]`,
           `Amount paid: ${inr(total)} (incl. GST)`,
           `Payment ID: ${b.paymentId}`,
           `Valid until: ${validTill}`,
-          `Login: ${account.created ? 'created automatically' : account.reset ? 'already existed - new strong password set and e-mailed' : accountError ? 'could not be created - please create it' : 'already existed'}`,
-          `Certificate, receipt, invoice and access link e-mailed: ${ok ? 'yes' : 'NO - please resend'}`,
+          `Registration link: ${upgraded ? 'not needed - the plan was applied to the existing workspace' : reg ? 'created and e-mailed' : already ? 'NOT created - this e-mail already has an account; apply the plan manually' : 'could not be created - please resend'}`,
+          `Certificate, receipt, invoice e-mailed: ${ok ? 'yes' : 'NO - please resend'}`,
         ].join('\n'),
       },
     });
@@ -428,13 +477,15 @@ async function onboardSubscriber({ b, p, org, product, invoiceNo, receiptNo, bas
 
 router.post('/payment-receipt', limit(10, 10 * 60 * 1000), wrap(async (req, res) => {
   const b = receiptSchema.parse(req.body);
-  if (paidAlready.has(b.paymentId)) return res.json({ ok: true, alreadySent: true });
+  if (paidAlready.has(b.paymentId) || (await platformDb.registration.findUnique({ where: { paymentId: b.paymentId } }))) return res.json({ ok: true, alreadySent: true });
 
   const p = await fetchRazorpayPayment(b.paymentId);
   if (!['captured', 'authorized'].includes(p.status)) throw httpError(409, 'This payment is not completed.');
   const payerEmails = [p.email, p.notes && p.notes.email].filter(Boolean).map((x) => String(x).toLowerCase());
   if (!payerEmails.includes(b.email)) throw httpError(403, 'The e-mail does not match this payment.');
 
+  const planId = resolvePlanId(p.notes && p.notes.plan, b.planId);
+  if (!planId) throw httpError(400, 'Unknown plan for this payment.');
   const org = (await readSetting('org')) || {};
   const product = org.productName || 'CommissionOS';
   const total = Number(p.amount) / 100;
@@ -456,8 +507,6 @@ router.post('/payment-receipt', limit(10, 10 * 60 * 1000), wrap(async (req, res)
   await mail({ to: b.email, ...invoice });
   await mail({ to: b.email, ...receipt });
   // copies for the company (the mailer has no BCC): a failure here must not fail the payer's request
-  sendMail({ to: supportInbox(), subject: `[Copy] ${invoice.subject}`, html: invoice.html }).catch(() => {});
-  sendMail({ to: supportInbox(), subject: `[Copy] ${receipt.subject}`, html: receipt.html }).catch(() => {});
   paidAlready.add(b.paymentId);
   // certificate + plan access link + login details (never blocks the payer's response)
   try {
@@ -465,7 +514,7 @@ router.post('/payment-receipt', limit(10, 10 * 60 * 1000), wrap(async (req, res)
     await onboardSubscriber({
       b, p, org, product,
       invoiceNo: `INV-${stamp}-${tail}`, receiptNo: `RCP-${stamp}-${tail}`,
-      base, gst, total, d, date, baseUrl,
+      base, gst, total, d, date, baseUrl, planId,
     });
   } catch (err) {
     console.error('[subscription] onboarding failed:', err.message);
@@ -473,10 +522,12 @@ router.post('/payment-receipt', limit(10, 10 * 60 * 1000), wrap(async (req, res)
   res.status(201).json({ ok: true });
 }));
 
-// ---------- free plan sign-up: partner login + certificate + access link, fully automatic ----------
+// ---------- free plan sign-up: receipt + registration link ----------
 const freeSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
+  name: z.string().trim().max(120).optional().default(''),
   planName: z.string().trim().max(80).optional().default('Free Starter'),
+  planId: z.string().trim().max(60).optional().default(''),
 });
 
 router.post('/free-signup', limit(5, 10 * 60 * 1000), wrap(async (req, res) => {
@@ -484,22 +535,17 @@ router.post('/free-signup', limit(5, 10 * 60 * 1000), wrap(async (req, res) => {
   const org = (await readSetting('org')) || {};
   const product = org.productName || 'CommissionOS';
   const baseUrl = String(process.env.APP_URL || req.headers.origin || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
-  const partnerLink = `${baseUrl}/#partner`;
-  const payerName = b.email.split('@')[0];
+  const payerName = b.name || b.email.split('@')[0];
   const d = new Date();
   const date = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const planId = resolvePlanId(b.planId) || planIdFromName(b.planName);
+  if (PLANS[planId].monthly > 0) throw httpError(400, 'This plan needs a payment.');
   const plan = `${b.planName} plan`;
   const support = { email: supportInbox(), phone: process.env.SUPPORT_PHONE || '', hours: '9:30 AM - 6:30 PM, Monday to Friday' };
+  if (await emailTaken(b.email)) throw httpError(409, 'This e-mail already has an account. Please sign in instead.');
 
-  let account = { created: false };
-  let accountError = '';
-  try {
-    account = await ensureSubscriberAccount(b.email, payerName);
-  } catch (err) {
-    accountError = err.message;
-    console.error('[free-signup] could not create the login:', err.message);
-  }
-
+  const reg = await createRegistration({ email: b.email, name: payerName, planId, cycle: 'monthly', paymentId: null });
+  const regLink = `${baseUrl}/#register?token=${reg.token}`;
   const invNo = `INV-SAAS-${d.getFullYear()}-${String(crypto.randomInt(1, 10000)).padStart(4, '0')}`;
   const orgPdf = { ...org, name: org.name || COMPANY().name, address: org.address || COMPANY().address, gstin: org.gstin || COMPANY().gstin };
   const planTitle = `${/plan/i.test(b.planName) ? b.planName : `${b.planName} Plan`}${/free/i.test(b.planName) ? '' : ' - Free'}`;
@@ -508,35 +554,80 @@ router.post('/free-signup', limit(5, 10 * 60 * 1000), wrap(async (req, res) => {
     { filename: `Receipt-${invNo}.pdf`, content: subscriptionReceiptPdf(inv, orgPdf, support) },
     { filename: `Invoice-${invNo}.pdf`, content: subscriptionInvoicePdf(inv, orgPdf, support) },
   ];
-
-  const fallbackTxt = accountError ? 'Our team will e-mail your login details shortly.' : 'This e-mail is already used by an owner / admin login - please sign in with your existing password.';
-  const html = credentialsMailHtml({
+  const html = registrationMailHtml({
     who: payerName,
-    intro: `Welcome! Your <b>${escapeHtml(plan)}</b> is active. Your payment receipt and invoice are attached to this e-mail as PDF files.`,
-    email: b.email, password: account.password, reset: account.reset, plan: planTitle,
-    link: partnerLink, fallback: fallbackTxt,
+    link: regLink,
+    intro: `Welcome! Your <b>${escapeHtml(plan)}</b> is ready. Click the button to create your account: enter your details and choose your own password. Your receipt and invoice are attached as PDF files.`,
     extra: `<p style="margin:0;font-size:12px;color:#64748b">Questions? Write to ${escapeHtml(support.email)}.</p>`,
   });
-  const ok = await sendMail({ to: b.email, subject: `Your ${product} ${b.planName} plan is active - login and access link`, html, attachments });
+  const ok = await sendMail({ to: b.email, subject: `Your ${product} ${b.planName} plan - create your account`, html, attachments });
   if (!ok) console.error('[free-signup] welcome e-mail failed:', mailError());
-
   try {
     await prisma.contactMessage.create({
-      data: {
-        name: payerName, email: b.email, phone: '', topic: 'Plan sign-up',
-        message: [
-          `${b.planName} plan sign-up (handled automatically).`,
-          `Plan: ${plan}`,
-          `Login: ${account.created ? 'created automatically' : account.reset ? 'already existed - new strong password set and e-mailed' : accountError ? 'could not be created - please create it' : 'already existed'}`,
-          `Receipt, invoice and access link e-mailed: ${ok ? 'yes' : 'NO - please resend'}`,
-        ].join('\n'),
-      },
+      data: { name: payerName, email: b.email, phone: '', topic: 'Plan sign-up', message: [`${b.planName} plan sign-up (handled automatically).`, `Registration link e-mailed: ${ok ? 'yes' : 'NO - please resend'}`].join('\n') },
     });
   } catch (err) {
     console.error('[free-signup] could not store the admin record:', err.message);
   }
-  if (!ok && !account.created && accountError) throw httpError(502, 'We could not complete your sign-up just now. Please try again in a moment.');
-  res.status(201).json({ ok: true, mailed: !!ok, loginCreated: !!account.created });
+  if (!ok) throw httpError(502, 'We could not send the e-mail just now. Please try again in a moment.');
+  res.status(201).json({ ok: true, mailed: true });
+}));
+
+// ---------- registration page: GET shows who/what, POST creates the customer's own workspace ----------
+const planLabel = (id) => (PLANS[id] ? PLANS[id].name : id);
+
+async function loadRegistration(token) {
+  const reg = await platformDb.registration.findUnique({ where: { token: String(token || '') } });
+  if (!reg || reg.status === 'Done') throw httpError(410, 'This registration link was already used. Please sign in from the Business Owner login.');
+  if (reg.expiresAt < new Date()) throw httpError(410, 'This registration link has expired. Please contact support to get a new one.');
+  return reg;
+}
+
+router.get('/registration/:token', limit(30, 10 * 60 * 1000), wrap(async (req, res) => {
+  const reg = await loadRegistration(req.params.token);
+  res.json({ email: reg.email, name: reg.name, planName: planLabel(reg.planId) });
+}));
+
+const completeSchema = z.object({
+  token: z.string().trim().min(10).max(200),
+  name: z.string().trim().min(2).max(100),
+  phone: z.string().trim().min(10).max(20),
+  organisation: z.string().trim().min(2).max(160),
+  password: z.string().min(8, 'Password must be at least 8 characters.').max(200),
+});
+
+router.post('/registration/complete', limit(10, 10 * 60 * 1000), wrap(async (req, res) => {
+  const b = completeSchema.parse(req.body);
+  const reg = await loadRegistration(b.token);
+  if (await emailTaken(reg.email)) throw httpError(409, 'An account with this e-mail already exists. Please sign in.');
+  // claim the link atomically so a double click cannot build two workspaces
+  const claimed = await platformDb.registration.updateMany({ where: { id: reg.id, status: 'Pending' }, data: { status: 'Working' } });
+  if (claimed.count !== 1) throw httpError(409, 'Your account is already being created. Please wait a moment and sign in.');
+  try {
+    await createTenant({
+      email: reg.email, ownerName: b.name, phone: b.phone, organisation: b.organisation,
+      passwordHash: await hashPassword(b.password), planId: reg.planId, cycle: reg.cycle, paymentEmail: reg.email,
+    });
+  } catch (err) {
+    await platformDb.registration.update({ where: { id: reg.id }, data: { status: 'Pending' } }).catch(() => {});
+    console.error('[registration] workspace creation failed:', err.message);
+    throw httpError(err.status || 500, err.status ? err.message : 'We could not create your account just now. Please try again in a moment.');
+  }
+  await platformDb.registration.update({ where: { id: reg.id }, data: { status: 'Done', doneAt: new Date() } });
+
+  const baseUrl = String(process.env.APP_URL || req.headers.origin || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const link = `${baseUrl}/#owner`;
+  const html = credentialsMailHtml({
+    who: b.name,
+    intro: `Your <b>${escapeHtml(planLabel(reg.planId))}</b> workspace for <b>${escapeHtml(b.organisation)}</b> is ready. You are the Business Owner: sign in with this e-mail and the password you just created. You can invite your employees, partners and managers from Organisation Settings; they get the features of your plan.`,
+    email: reg.email, password: '', plan: planLabel(reg.planId),
+    link, links: [['Business Owner login', link]],
+    fallback: `Login e-mail: <b>${escapeHtml(reg.email)}</b><br>Password: the one you created on the registration page.`,
+    note: 'For your security we never e-mail your password.',
+  });
+  const ok = await sendMail({ to: reg.email, subject: 'Your Auron CommissionOS owner login', html });
+  if (!ok) console.error('[registration] owner e-mail failed:', mailError());
+  res.status(201).json({ ok: true, mailed: !!ok });
 }));
 
 module.exports = router;

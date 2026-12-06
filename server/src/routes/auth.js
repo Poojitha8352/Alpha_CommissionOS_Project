@@ -6,9 +6,23 @@ const wrap = require('../middleware/wrap');
 const { requireAuth } = require('../middleware/auth');
 const { httpError } = require('../lib/errors');
 const { signToken } = require('../lib/tokens');
+const { wrapToken } = require('../lib/tenantToken');
 const { hashPassword, checkPassword, publicUser, recordLogin } = require('../lib/accounts');
 
 const router = express.Router();
+
+// which customer workspace an e-mail belongs to (null = the platform workspace)
+const tenantForEmail = async (email) => {
+  const e = String(email || '').trim().toLowerCase();
+  let row;
+  try {
+    row = await prisma.platform.tenantUser.findUnique({ where: { email: e } });
+  } catch (err) {
+    console.error('[tenant lookup] failed - did you run "npx prisma generate" and "npx prisma db push"?', err.message);
+    row = null;
+  }
+  return row ? row.tenantId : null;
+};
 
 const portalSchema = z.enum(['admin', 'employee', 'user']).default('user');
 const credentials = z.object({
@@ -59,8 +73,9 @@ async function assertPortal(account, portal) {
 }
 
 async function session(account, { provider, portal, name }) {
-  const updated = await recordLogin(account, { provider, page: portal === 'user' ? 'default' : `#${portal}`, name });
-  return { token: signToken(updated), user: publicUser(updated) };
+  const updated = await recordLogin(account, { provider, page: portal === 'user' ? 'default' : `#${portal}`, name: account.name });
+  const tid = prisma.currentTenantId();
+  return { token: wrapToken(tid, signToken(updated)), user: { ...publicUser(updated), ...(tid ? { tenant: tid } : {}) } };
 }
 
 // Public settings the login page needs
@@ -129,6 +144,8 @@ router.post('/register', wrap(async (req, res) => {
 
 router.post('/login', wrap(async (req, res) => {
   const body = credentials.parse(req.body);
+  const tid = await tenantForEmail(body.email);
+  await prisma.runInTenant(tid, async () => {
   const account = await prisma.account.findUnique({ where: { email: body.email } });
   if (!account) {
     throw httpError(404, body.portal === 'admin'
@@ -138,6 +155,7 @@ router.post('/login', wrap(async (req, res) => {
   if (!(await checkPassword(body.password, account.passwordHash))) throw httpError(401, 'Incorrect password.');
   const ready = await assertPortal(account, body.portal);
   res.json(await session(ready, { provider: 'Email', portal: body.portal, name: body.name }));
+  });
 }));
 
 async function verifyGoogleProfile(body) {
@@ -179,6 +197,8 @@ function isAllowedAdminEmail(email) {
 router.post('/google', wrap(async (req, res) => {
   const portal = portalSchema.parse(req.body.portal);
   const profile = await verifyGoogleProfile(req.body);
+  const tid = await tenantForEmail(profile.email);
+  await prisma.runInTenant(tid, async () => {
   let account = await prisma.account.findUnique({ where: { email: profile.email } });
   if (account && portal === 'admin' && account.role !== 'admin' && account.status === 'Active' && isAllowedAdminEmail(profile.email)) {
     // an existing account whose Google e-mail is on the admin list becomes an admin
@@ -201,6 +221,7 @@ router.post('/google', wrap(async (req, res) => {
     });
   }
   res.json(await session(account, { provider: 'Google', portal, name: profile.name }));
+  });
 }));
 
 // Re-checks the signed-in person's password (used before payments). Does not create a new session.
@@ -215,7 +236,7 @@ router.post('/confirm', requireAuth, wrap(async (req, res) => {
 }));
 
 router.get('/me', requireAuth, (req, res) => {
-  res.json({ user: publicUser(req.account) });
+  res.json({ user: { ...publicUser(req.account), ...(req.tenantId ? { tenant: req.tenantId } : {}) } });
 });
 
 module.exports = router;

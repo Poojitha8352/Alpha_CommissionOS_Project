@@ -279,13 +279,17 @@ let ACCESS = "admin";
 // Demo accounts (created when the admin accepts a "Free demo request") see the full owner workspace, but EMPTY:
 // no real company data is loaded and nothing they do is sent to the server.
 let DEMO = false;
+let VIEW_PLATFORM_ADMIN = false; // true for the platform Admin portal (it shows the messages sent from the public home page)
 const DEMO_NAME_RE = /\(demo(?:\s+till\s+(\d{4}-\d{2}-\d{2}))?\)\s*$/i;
 // Only this e-mail opens the real Business Owner workspace (and the manager account opens the Admin portal).
 // Every other admin-level login (demo requests, new subscribers) gets the separate, view-only demo workspace.
 const OWNER_EMAIL = "poojitha@alphaauron.com";
 const isDemoUser = (u) => {
   if (!u || u.role !== "admin") return false;
+  if (u.tenant) return false; // a customer's own (isolated) workspace is a real workspace, not a demo
   const em = String(u.email || "").trim().toLowerCase();
+  // an admin-level login of the platform workspace that is neither the owner nor the platform admin is a demo login
+  // (created when the admin accepts a demo request); the name is not used because the sign-in form can change it
   return em !== OWNER_EMAIL && !isManagerEmail(em);
 };
 // the demo login works only until the date saved in the account name "Name (Demo till YYYY-MM-DD)" (1 to 15 days after it was accepted)
@@ -942,6 +946,138 @@ function AppFooter({ org }) {
         with care by Alpha Auron
       </div>
     </footer>
+  );
+}
+
+
+// ============================================================================
+// REGISTRATION (link e-mailed after a paid subscription): the customer creates their own owner account
+// ============================================================================
+function RegisterPage({ token }) {
+  const [info, setInfo] = useState(null); // { email, name, planName }
+  const [loadErr, setLoadErr] = useState("");
+  const [f, setF] = useState({ name: "", phone: "", organisation: "", password: "", confirm: "" });
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState(null);
+
+  useEffect(() => {
+    if (!token) {
+      setLoadErr("This registration link is not valid. Please open the link from your e-mail again.");
+      return;
+    }
+    api
+      .get(`/public/registration/${encodeURIComponent(token)}`)
+      .then((r) => {
+        setInfo(r);
+        setF((p) => ({ ...p, name: r.name || "" }));
+      })
+      .catch((e) => setLoadErr((e && e.message) || "This registration link has expired or was already used."));
+  }, [token]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setErr("");
+    if (f.name.trim().length < 2) return setErr("Enter your full name.");
+    if (!/^[0-9+\-\s]{10,15}$/.test(f.phone.trim())) return setErr("Enter a valid phone number.");
+    if (f.organisation.trim().length < 2) return setErr("Enter your company / organisation name.");
+    if (f.password.length < 8) return setErr("Password must be at least 8 characters.");
+    if (f.password !== f.confirm) return setErr("The two passwords do not match.");
+    setBusy(true);
+    try {
+      const r = await api.post("/public/registration/complete", {
+        token,
+        name: f.name.trim(),
+        phone: f.phone.trim(),
+        organisation: f.organisation.trim(),
+        password: f.password,
+      });
+      setDone(r || {});
+    } catch (e2) {
+      setErr((e2 && e2.message) || "Could not create your account. Please try again.");
+    }
+    setBusy(false);
+    return undefined;
+  };
+
+  const inputCls = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-red-500";
+  const goLogin = () => {
+    window.location.hash = "#owner";
+    window.location.reload();
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-rose-50 via-white to-red-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-lg bg-white rounded-3xl shadow-xl border border-red-100 p-7">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-11 h-11 rounded-full overflow-hidden bg-white border border-red-100">
+            <img src={HOME_LOGO} alt="Auron CommissionOS" className="w-full h-full object-cover" />
+          </div>
+          <div>
+            <div className="text-base font-extrabold text-slate-900">Auron CommissionOS</div>
+            <div className="text-[11px] text-slate-500">Create your account</div>
+          </div>
+        </div>
+
+        {loadErr && <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm p-4">{loadErr}</div>}
+        {!loadErr && !info && <div className="text-sm text-slate-500 py-8 text-center">Checking your registration link…</div>}
+
+        {done && (
+          <div className="text-center py-4">
+            <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl font-extrabold">✓</div>
+            <h2 className="mt-3 text-lg font-extrabold text-slate-900">Your account is ready</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              We have e-mailed your Business Owner login link to <b className="text-slate-800">{info && info.email}</b>. Sign in with the password you just created.
+            </p>
+            <button type="button" onClick={goLogin} className="mt-5 px-6 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold">
+              Go to Business Owner login
+            </button>
+          </div>
+        )}
+
+        {info && !done && (
+          <form onSubmit={submit} className="space-y-3">
+            <p className="text-xs text-slate-600">
+              Thank you for subscribing{info.planName ? <> to the <b>{info.planName}</b> plan</> : null}. Fill in your details and create your own password.
+            </p>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Full name</label>
+              <input className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoComplete="name" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Email (login)</label>
+              <input className={`${inputCls} bg-slate-100`} value={info.email} readOnly />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Phone number</label>
+              <input className={inputCls} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Company / organisation name</label>
+              <input className={inputCls} value={f.organisation} onChange={(e) => setF({ ...f, organisation: e.target.value })} autoComplete="organization" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Create password</label>
+                <input className={inputCls} type={show ? "text" : "password"} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Confirm password</label>
+                <input className={inputCls} type={show ? "text" : "password"} value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" />
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-600">
+              <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Show passwords
+            </label>
+            {err && <div className="rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs p-3">{err}</div>}
+            <button type="submit" disabled={busy} className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-bold">
+              {busy ? "Creating your account…" : "Create my account"}
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -2160,6 +2296,8 @@ const isDemoRequestRow = (r) =>
   (/demo/i.test(String(r.topic || "")) ||
     /free demo request/i.test(String(r.message || "").slice(0, 60)) ||
     /Preferred username:/i.test(String(r.message || "")));
+// a message typed in the public home-page "Contact Us" form (shown in the Admin portal only)
+const isHomeContactRow = (r) => /^\s*contact:/i.test(String(r.topic || ""));
 const isPlanSignupRow = (r) => !isDemoRequestRow(r) && /plan sign-?up/i.test(`${r.topic || ""} ${String(r.message || "").slice(0, 60)}`);
 const newestFirst = (list) => [...(list || [])].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 const readDemoAccepted = () => {
@@ -2283,7 +2421,10 @@ function ModuleMessages({ notify }) {
     return () => clearInterval(timer);
   }, [load]);
   // demo requests and plan sign-ups are shown only under "Request Demo"
-  const inbox = (rows || []).filter((r) => !isDemoRequestRow(r) && !isPlanSignupRow(r));
+  // Admin portal: queries sent from the public home page. Business Owner portal: queries sent by that workspace's own employees / partners.
+  const inbox = (rows || []).filter(
+    (r) => !isDemoRequestRow(r) && !isPlanSignupRow(r) && (VIEW_PLATFORM_ADMIN ? isHomeContactRow(r) : !isHomeContactRow(r)),
+  );
   const shown = inbox.filter((r) =>
     `${r.name} ${r.email} ${r.topic} ${r.message}`
       .toLowerCase()
@@ -4043,9 +4184,9 @@ function PublicSite({ onSignIn }) {
 
   const sendRegistrationRequest = async (plan) => {
     try {
-      // free plan: the server creates the partner login and e-mails the certificate, credentials and access link
-      await api.post("/public/free-signup", { email: payEmail, name: payName.trim(), planName: (plan && plan.name) || "Free Starter" });
-      setPayMsg({ ok: true, t: `Done! Your subscription certificate, login e-mail, password and partner login link have been e-mailed to ${payEmail}.` });
+      // free plan: the server e-mails the receipt and a registration link; the customer creates the account (own password) from that link
+      await api.post("/public/free-signup", { email: payEmail, name: payName.trim(), planName: (plan && plan.name) || "Free Starter", planId: (plan && plan.id) || "starter" });
+      setPayMsg({ ok: true, t: `Done! Your receipt and a registration link to create your account (name, phone and your own password) have been e-mailed to ${payEmail}.` });
     } catch (err) {
       setPayMsg({ ok: false, t: (err && err.message) || "We could not complete your sign-up just now. Please try again." });
     }
@@ -4110,14 +4251,9 @@ function PublicSite({ onSignIn }) {
         notes: { plan: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail, name: payName.trim() },
         theme: { color: "#ef4444" },
         handler: async (r) => {
-          try {
-            await api.post("/public/razorpay/confirm", { ...r, planId: plan.id, cycle: yearly ? "yearly" : "monthly", email: payEmail, name: payName.trim() });
-          } catch (e) {
-            /* the payment is already captured by Razorpay; the confirm call only triggers the e-mail */
-          }
-          // the server now creates the login, e-mails the certificate / receipt / invoice / access link and adds the subscriber to the admin's Request Demo page
-          // the server checks the payment with Razorpay, then e-mails the tax invoice and the payment receipt to the payer
+          // the server checks the payment with Razorpay, then e-mails the tax invoice, receipt, certificate and the registration link
           let mailed = true;
+          const credsOk = true;
           try {
             await api.post("/public/payment-receipt", {
               paymentId: r.razorpay_payment_id,
@@ -4132,9 +4268,10 @@ function PublicSite({ onSignIn }) {
           }
           setPayMsg({
             ok: true,
-            t: mailed
-              ? `Payment successful. Payment ID: ${r.razorpay_payment_id}. Your subscription certificate, receipt, tax invoice, login details and plan access link have been e-mailed to ${payEmail}.`
-              : `Payment successful. Payment ID: ${r.razorpay_payment_id}. We could not send the invoice e-mail just now; our team will e-mail your invoice and receipt to ${payEmail} shortly.`,
+            t:
+              mailed && credsOk
+                ? `Payment successful. Payment ID: ${r.razorpay_payment_id}. Your tax invoice and receipt, and a registration link to create your account (name, phone and your own password), have been e-mailed to ${payEmail}.`
+                : `Payment successful. Payment ID: ${r.razorpay_payment_id}. ${mailed ? "Your invoice and receipt were e-mailed" : "We could not send the invoice e-mail just now"}${credsOk ? "" : ", and we could not send your registration link yet"}. Our team will e-mail everything to ${payEmail} shortly.`,
           });
           setPayBusy(false);
         },
@@ -6246,7 +6383,7 @@ export default function App() {
   }, []);
   // Supported portal addresses include #partner and the #patner alias for Partner login.
   useEffect(() => {
-    if (hash && hash !== "#admin" && hash !== "#owner" && hash !== "#demo" && hash !== "#employee" && hash !== "#partner" && hash !== "#patner") {
+    if (hash && !hash.startsWith("#register") && hash !== "#admin" && hash !== "#owner" && hash !== "#demo" && hash !== "#employee" && hash !== "#partner" && hash !== "#patner") {
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
       setHash("");
     }
@@ -6268,7 +6405,8 @@ export default function App() {
           : "manager"; // #admin (and the default) opens the Admin portal (manager login); the first (default) login page is the Manager portal
   const authRole = session ? session.role : null;
   DEMO = isDemoUser(session);
-  ACCESS = authRole || "admin"; // read by the data hooks: view-only users / employees cannot send changes
+  VIEW_PLATFORM_ADMIN = !!session && session.role === "admin" && isManagerEmail(String(session.email || "").trim().toLowerCase());
+  ACCESS = authRole === "user" ? "admin" : authRole || "admin"; // partners get full access; read by the data hooks: view-only users / employees cannot send changes
   const isAdmin = authRole === "admin";
   const isEmployee = authRole === "employee";
   const isPartner = authRole === "user"; // the non-admin "user" role is shown as "Partner"
@@ -6441,6 +6579,13 @@ export default function App() {
         return;
       }
       const d = await api.get("/bootstrap");
+      // a customer workspace starts completely empty: never fall back to the bundled sample data
+      if (session && session.tenant) {
+        ["departments", "users", "rolePermissions", "employees", "policies", "transactions", "reversals", "adjustments", "statements", "payouts", "disputes", "billingInvoices", "calcRuns", "audit"].forEach((k) => {
+          if (!Array.isArray(d[k])) d[k] = [];
+        });
+        if (!d.engine) d.engine = { results: [], exceptions: [] };
+      }
       hydrateOrg(d.org);
       hydrateSubscription(d.subscription);
       hydrateDepartments(d.departments);
@@ -6596,7 +6741,7 @@ useEffect(() => {
   const want =
     session.role === "admin"
       ? isDemoUser(session)
-        ? "#demo"
+        ? "#owner" // a demo login opens in the Business Owner portal
         : isManagerView(session.email)
           ? "#admin"
           : "#owner"
@@ -6627,7 +6772,7 @@ useEffect(() => {
   document.body.scrollTop = 0;
 }, [activeModule]);
 useEffect(
-  () => startViewOnlyGuard(mainRef.current, DEMO ? "user" : authRole || "admin"),
+  () => startViewOnlyGuard(mainRef.current, DEMO ? "user" : authRole === "user" ? "admin" : authRole || "admin"),
   [authRole, dataReady, activeModule, session],
 );
 
@@ -6885,6 +7030,13 @@ if (inviteToken && !inviteDone) {
 
 if (booting) return <SplashScreen text="Checking your session…" />;
 
+// registration page opened from the e-mail link sent after payment: #register?token=...
+if (!session && hash.startsWith("#register")) {
+  const rawHash = typeof window !== "undefined" ? window.location.hash : "";
+  const regToken = new URLSearchParams(rawHash.split("?")[1] || "").get("token") || "";
+  return <RegisterPage token={regToken} />;
+}
+
 // opening animation (once per visit, only before sign-in)
 if (!session && !introDone)
   return <IntroSplash onSkip={() => setIntroDone(true)} />;
@@ -6936,8 +7088,12 @@ if (!dataReady) {
 applyPlanOverrides(org && org.planOverrides);
 const activePlan =
   SAAS_PLANS.find((p) => p.id === subscription.planId) || SAAS_PLANS[2];
-// plan limits & locked features: admin and employees are never restricted; a partner gets exactly what the plan it paid for includes
-PLAN_ID = isPartner ? planFromInvoices(billingInvoices) : "enterprise";
+// plan limits & locked features:
+//  - the platform's own (main) workspace, with all its employees / partners / managers, is never restricted;
+//  - a customer workspace (session.tenant): the business owner AND every employee / partner / manager of that workspace get
+//    exactly what the owner's subscription plan includes;
+//  - demo logins follow the demo workspace plan (Starter).
+PLAN_ID = (session && session.tenant) || isDemoUser(session) ? activePlan.id : "enterprise";
 
 // Navigation Definition (12 Core Modules + Organisation Settings & Subscription/Billing)
 const coreItems = [
@@ -7132,13 +7288,14 @@ const allNavItems = navGroups.flatMap((g) => g.items);
 
 // a partner only ever sees their own records (matched by login email, then by name)
 const lcv2 = (v) => String(v || "").trim().toLowerCase();
-const myRecord = isPartner
+const PARTNER_SEES_OWN_ONLY = true; // a partner sees only their own calculation / records (every feature of the plan stays open)
+const myRecord = isPartner && PARTNER_SEES_OWN_ONLY
   ? employees.find((e) => lcv2(e.email) === lcv2(session?.email)) ||
   employees.find((e) => lcv2(e.name) === lcv2(session?.name))
   : null;
 const mineBy = (list, test) =>
-  isPartner ? (myRecord ? list.filter(test) : []) : list;
-const scoped = isPartner
+  isPartner && PARTNER_SEES_OWN_ONLY ? (myRecord ? list.filter(test) : []) : list;
+const scoped = isPartner && PARTNER_SEES_OWN_ONLY
   ? {
     employees: myRecord ? [myRecord] : [],
     transactions: mineBy(
@@ -7400,7 +7557,7 @@ return (
           {!isAdmin && (
             <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
               <Lock className="w-3 h-3" />{" "}
-              {isEmployee ? "Limited edit" : isPartner ? "Partner access" : "View only"}
+              {isEmployee ? "Limited edit" : isPartner ? "Full access" : "View only"}
             </span>
           )}
           <button
@@ -7510,7 +7667,7 @@ return (
               statements={scoped.statements}
               reversals={scoped.reversals}
               adjustments={scoped.adjustments}
-              onlyMine={isPartner || isEmployee}
+              onlyMine={isEmployee || isPartner}
               setActiveModule={setActiveModule}
             />
           )}
