@@ -180,9 +180,16 @@ router.post('/demo-request', limit(5, 10 * 60 * 1000), wrap(async (req, res) => 
     await prisma.contactMessage.create({ data: { name: b.name, email: b.email, phone: b.phone || '', topic: b.topic, message: b.message + autoNote } });
   } catch (err) {
     console.error('[demo-request] could not store the request:', err.message);
-    throw httpError(500, 'We could not save your request just now. Please try again in a moment.');
   }
-  // (no e-mail goes to the admin: the request is read in the admin portal - Support Messages / Request Demo)
+  await mail({
+    to: supportInbox(),
+    replyTo: `${b.name.replace(/[<>"]/g, '')} <${b.email}>`,
+    subject: `${b.topic} — ${b.name}`,
+    text: `${b.topic}\n\nName: ${b.name}\nEmail: ${b.email}\nPhone: ${b.phone || '-'}\n\n${b.message}${autoNote}`,
+    html: `<h2 style="font-family:Arial">${escapeHtml(b.topic)}</h2>
+<p style="font-family:Arial"><b>Name:</b> ${escapeHtml(b.name)}<br><b>Email:</b> ${escapeHtml(b.email)}<br><b>Phone:</b> ${escapeHtml(b.phone || '-')}</p>
+<pre style="font-family:Arial;white-space:pre-wrap">${escapeHtml(b.message + autoNote)}</pre>`,
+  });
   // normal confirmation for every other request (a free demo already got its login e-mail)
   if (!(demo && demo.password && demoMailed)) {
     const videoUrl = /demo/i.test(b.topic) ? process.env.DEMO_VIDEO_URL || '' : '';
@@ -507,6 +514,8 @@ router.post('/payment-receipt', limit(10, 10 * 60 * 1000), wrap(async (req, res)
   await mail({ to: b.email, ...invoice });
   await mail({ to: b.email, ...receipt });
   // copies for the company (the mailer has no BCC): a failure here must not fail the payer's request
+  sendMail({ to: supportInbox(), subject: `[Copy] ${invoice.subject}`, html: invoice.html }).catch(() => {});
+  sendMail({ to: supportInbox(), subject: `[Copy] ${receipt.subject}`, html: receipt.html }).catch(() => {});
   paidAlready.add(b.paymentId);
   // certificate + plan access link + login details (never blocks the payer's response)
   try {
@@ -605,7 +614,7 @@ router.post('/registration/complete', limit(10, 10 * 60 * 1000), wrap(async (req
   if (claimed.count !== 1) throw httpError(409, 'Your account is already being created. Please wait a moment and sign in.');
   try {
     await createTenant({
-      email: reg.email, ownerName: String(reg.name || b.name || '').trim(), phone: b.phone, organisation: b.organisation,
+      email: reg.email, ownerName: b.name, phone: b.phone, organisation: b.organisation,
       passwordHash: await hashPassword(b.password), planId: reg.planId, cycle: reg.cycle, paymentEmail: reg.email,
     });
   } catch (err) {
@@ -618,7 +627,7 @@ router.post('/registration/complete', limit(10, 10 * 60 * 1000), wrap(async (req
   const baseUrl = String(process.env.APP_URL || req.headers.origin || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
   const link = `${baseUrl}/#owner`;
   const html = credentialsMailHtml({
-    who: String(reg.name || b.name || '').trim(),
+    who: b.name,
     intro: `Your <b>${escapeHtml(planLabel(reg.planId))}</b> workspace for <b>${escapeHtml(b.organisation)}</b> is ready. You are the Business Owner: sign in with this e-mail and the password you just created. You can invite your employees, partners and managers from Organisation Settings; they get the features of your plan.`,
     email: reg.email, password: '', plan: planLabel(reg.planId),
     link, links: [['Business Owner login', link]],
